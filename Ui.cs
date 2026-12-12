@@ -314,6 +314,9 @@ namespace LiveCallTranslate
         Label _typedStatus;
         System.Windows.Forms.Timer _uiTimer;
         internal string TypedStatusForTest { get { return _typedStatus.Text; } }
+        readonly SessionCapture _capture = new SessionCapture(); // v2.2.0
+        bool _sessionActive;
+        internal bool SessionActiveForTest { get { return _sessionActive; } }
 
         public MainForm()
         {
@@ -643,8 +646,8 @@ namespace LiveCallTranslate
             typedPanel.SetColumnSpan(_typedStatus, 3);
             body.Controls.Add(typedPanel, 0, 6);
 
-            var btns = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 7, AutoSize = true, BackColor = Theme.Bg };
-            for (int i = 0; i < 7; i++) btns.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / 7));
+            var btns = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 8, AutoSize = true, BackColor = Theme.Bg };
+            for (int i = 0; i < 8; i++) btns.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / 8));
             var bFix = BigButton("一键修复");
             bFix.Name = "btnFix";
             bFix.BackColor = Theme.Teal; bFix.ForeColor = Color.White;
@@ -661,9 +664,11 @@ namespace LiveCallTranslate
             bPhrase.Name = "btnPhrase";
             var bSub = BigButton("字幕窗");
             bSub.Name = "btnSubtitle";
+            var bHist = BigButton("历史");
+            bHist.Name = "btnHistory";
             var bSet = BigButton("设置");
             bSet.Name = "btnSettings";
-            foreach (var b in new[] { bFix, bSelf, bAlign, bGloss, bPhrase, bSub, bSet })
+            foreach (var b in new[] { bFix, bSelf, bAlign, bGloss, bPhrase, bSub, bHist, bSet })
                 b.Font = new Font(Theme.FontName, 10.5f,
                     b == bFix ? FontStyle.Bold : FontStyle.Regular);
             bSelf.Click += (o, e) =>
@@ -679,11 +684,12 @@ namespace LiveCallTranslate
             bGloss.Click += (o, e) => OpenGlossary();
             bPhrase.Click += (o, e) => OpenPhrase();
             bSub.Click += (o, e) => ToggleSubtitle();
+            bHist.Click += (o, e) => OpenHistory();
             bSet.Click += (o, e) => OpenSettings();
             btns.Controls.Add(bFix, 0, 0); btns.Controls.Add(bSelf, 1, 0);
             btns.Controls.Add(bAlign, 2, 0); btns.Controls.Add(bGloss, 3, 0);
             btns.Controls.Add(bPhrase, 4, 0); btns.Controls.Add(bSub, 5, 0);
-            btns.Controls.Add(bSet, 6, 0);
+            btns.Controls.Add(bHist, 6, 0); btns.Controls.Add(bSet, 7, 0);
             body.Controls.Add(btns, 0, 7);
 
             var foot = new Label
@@ -702,6 +708,7 @@ namespace LiveCallTranslate
             };
             _ctl.Subtitle += (isMine, orig, trans) =>
             {
+                if (_sessionActive) _capture.AddFragment(isMine, orig, trans);
                 if (_subtitle == null || _subtitle.IsDisposed) return;
                 try { _subtitle.BeginInvoke((Action)(() => _subtitle.AddFragment(isMine, orig, trans))); } catch { }
             };
@@ -733,6 +740,7 @@ namespace LiveCallTranslate
 
             FormClosing += (o, e) =>
             {
+                FinalizeSession();
                 _uiTimer.Stop();
                 _ctl.Dispose();
                 SettingsStore.Save(_s);
@@ -945,7 +953,13 @@ namespace LiveCallTranslate
         void SwitchModeCore(Mode clicked)
         {
             Mode target = ModeLogic.Next(_ctl.CurrentMode, clicked);
+            if (_ctl.CurrentMode != Mode.Off) FinalizeSession();
             bool ok = _ctl.SetMode(target);
+            if (ok && target != Mode.Off)
+            {
+                _capture.Begin(ModeLogic.ModeName(target));
+                _sessionActive = true;
+            }
             SyncModeCards();
             RefreshAlign();
             RefreshStatus();
@@ -1066,6 +1080,72 @@ namespace LiveCallTranslate
         {
             var f = new GlossaryForm(_s);
             try { f.Show(this); } catch { f.Show(); }
+        }
+        // v2.2.0 会话结束：统计必记（只记数字），历史开关开才存字幕
+        void FinalizeSession()
+        {
+            if (!_sessionActive) return;
+            _sessionActive = false;
+            try
+            {
+                int mine = 0, peer = 0;
+                foreach (var e in _capture.Entries)
+                    if (e.Mine) mine++; else peer++;
+                StatsStore.Record(_capture.DurationSeconds, mine, peer,
+                    _s.MyLang, _s.PeerLang);
+                if (_s.HistoryOn && _capture.Entries.Count > 0)
+                {
+                    HistoryStore.Add(new SessionRecord
+                    {
+                        Id = Guid.NewGuid().ToString("N"),
+                        Title = _capture.ModeName + " " +
+                            Langs.Name(_s.MyLang) + "⇄" + Langs.Name(_s.PeerLang),
+                        Start = _capture.StartUtc.ToLocalTime()
+                            .ToString("yyyy-MM-dd HH:mm:ss"),
+                        End = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"),
+                        MyLang = _s.MyLang, PeerLang = _s.PeerLang,
+                        Mode = _capture.ModeName, Scene = _s.SceneName,
+                        Entries = new System.Collections.Generic.List<HistEntry>(
+                            _capture.Entries)
+                    });
+                }
+            }
+            catch { }
+        }
+        void OpenHistory()
+        {
+            var f = new HistoryForm(_s, ApplyScene);
+            try { f.Show(this); } catch { f.Show(); }
+        }
+        // v2.2.0 场景一键切换：语言对+路线+字幕样式+开关一次对齐
+        void ApplyScene(ScenePreset sc)
+        {
+            _s.SceneName = sc.Name;
+            _s.MyLang = sc.MyLang;
+            _s.PeerLang = sc.PeerLang;
+            _s.RouteMode = sc.Route;
+            _s.SubtitleDisplayMode = sc.SubMode;
+            _s.SubtitleFontSize = sc.SubFont;
+            _s.MyVoiceOn = sc.MyVoice;
+            _s.PeerVoiceOn = sc.PeerVoice;
+            _s.WebVoiceOn = sc.WebVoice;
+            SettingsStore.Save(_s);
+            SetLangCombo(_cmbMyLang, sc.MyLang);
+            SetLangCombo(_cmbPeerLang, sc.PeerLang);
+            _chkMy.Checked = sc.MyVoice;
+            _chkPeer.Checked = sc.PeerVoice;
+            if (_chkWeb.Checked != sc.WebVoice) _chkWeb.Checked = sc.WebVoice;
+            _btnTranslate.Sub = Langs.Name(_s.MyLang) + " → " +
+                Langs.Name(_s.PeerLang) + " · 对方→" + Langs.Name(_s.MyLang);
+            _btnTranslate.Invalidate();
+            SyncRoute();
+            RefreshStatus();
+        }
+        static void SetLangCombo(ComboBox cb, string code)
+        {
+            for (int i = 0; i < cb.Items.Count; i++)
+                if (((LangItem)cb.Items[i]).Code == code)
+                { cb.SelectedIndex = i; return; }
         }
         void OpenPhrase()
         {
