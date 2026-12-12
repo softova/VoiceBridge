@@ -1517,7 +1517,14 @@ namespace LiveCallTranslate
                 Updater.ParseTagFromLocation(null) == "";
             Console.WriteLine("UPDATER-LOGIC redirectParse=" + redir +
                 " source=softova/VoiceBridge");
-            bool ok = cmp && verify && redir;
+            // Release 资产下载失败兜底：main 分支 raw 同名文件
+            bool rawFb =
+                Updater.RawExeUrl ==
+                    "https://raw.githubusercontent.com/softova/VoiceBridge/main/LiveCallTranslate.exe" &&
+                Updater.RawShaUrl ==
+                    "https://raw.githubusercontent.com/softova/VoiceBridge/main/sha256.txt";
+            Console.WriteLine("UPDATER-LOGIC rawFallback=" + rawFb);
+            bool ok = cmp && verify && redir && rawFb;
             Console.WriteLine(ok ? "TEST-UPDATER-LOGIC PASS" : "TEST-UPDATER-LOGIC FAIL");
             return ok ? 0 : 1;
         }
