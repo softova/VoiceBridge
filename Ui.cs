@@ -2055,7 +2055,7 @@ namespace LiveCallTranslate
         }
     }
 
-    // ---------------- 术语表窗（增删改/导入导出/预置） ----------------
+    // ---------------- 术语表窗（增删改/导入导出，默认空表） ----------------
     class GlossaryForm : Form
     {
         readonly AppSettings _s;
@@ -2079,7 +2079,7 @@ namespace LiveCallTranslate
 
             var head = new Label
             {
-                Text = "术语表（太阳能/监控/售后预置，可增删改；翻译时注入引擎+字幕后处理）",
+                Text = "术语表（默认空表，自己添加；翻译时注入引擎+字幕后处理）",
                 Dock = DockStyle.Top, Height = 38,
                 Font = new Font(Theme.FontName, 11f, FontStyle.Bold),
                 ForeColor = Theme.Ink, Padding = new Padding(16, 9, 16, 0)
@@ -2130,11 +2130,15 @@ namespace LiveCallTranslate
             };
             var btnDel = GlossButton("btnGlossDelete", "删除选中");
             btnDel.Click += (o, e) => DeleteSelected();
-            var btnPreset = GlossButton("btnGlossPreset", "恢复预置");
-            btnPreset.Click += (o, e) =>
+            var btnClear = GlossButton("btnGlossClear", "清空全部");
+            btnClear.Click += (o, e) =>
             {
-                _list = GlossaryStore.Presets();
-                SaveAndRefresh("已恢复预置术语");
+                if (_list.Count == 0) { _count.Text = "术语表已是空的"; return; }
+                if (MessageBox.Show("清空全部 " + _list.Count + " 条术语？",
+                        "术语表", MessageBoxButtons.YesNo) != DialogResult.Yes)
+                    return;
+                _list.Clear();
+                SaveAndRefresh("已清空术语表");
             };
             var btnImport = GlossButton("btnGlossImport", "导入 CSV/JSON");
             btnImport.Width = 150;
@@ -2146,7 +2150,7 @@ namespace LiveCallTranslate
             btnClose.BackColor = Theme.Teal; btnClose.ForeColor = Color.White;
             btnClose.Click += (o, e) => Close();
             btns.Controls.Add(btnDel);
-            btns.Controls.Add(btnPreset);
+            btns.Controls.Add(btnClear);
             btns.Controls.Add(btnImport);
             btns.Controls.Add(btnExport);
             btns.Controls.Add(btnClose);
