@@ -41,6 +41,10 @@ namespace LiveCallTranslate
         public int SubtitleSpeakerFilter = 0; // 历史筛选 0全部 1我 2对方
         public int SubtitleSourceFilter = 0; // 悬浮来源 0双方 1只看对方 2只看自己
         public bool SubtitleTopMost = true;
+        // v2.2.0 历史/录音/场景（隐私默认关）
+        public bool HistoryOn = false;
+        public int RecordMode = 0; // 0不录 1只录我 2只录对方 3双路
+        public string SceneName = "";
         public int SubtitleOpacity = 100; // 55..100
     }
 
