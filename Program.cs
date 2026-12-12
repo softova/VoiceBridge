@@ -17,14 +17,14 @@ using System.Reflection;
 [assembly: AssemblyTitle("声桥同传 VoiceBridge")]
 [assembly: AssemblyProduct("VoiceBridge")]
 [assembly: AssemblyDescription("Simultaneous interpretation for Teams/WhatsApp/Telegram calls")]
-[assembly: AssemblyVersion("2.0.0.0")]
-[assembly: AssemblyFileVersion("2.0.0.0")]
+[assembly: AssemblyVersion("2.0.1.0")]
+[assembly: AssemblyFileVersion("2.0.1.0")]
 
 namespace LiveCallTranslate
 {
     static class Program
     {
-        public const string Version = "2.0.0";
+        public const string Version = "2.0.1";
         public const string AppName = "声桥同传";
         public const string UpdateUrl = "https://github.com/softova/VoiceBridge/releases";
 
