@@ -3,7 +3,7 @@
 <p align="center"><img src="assets/logo-512.png" width="128" alt="声桥同传 Logo"></p>
 
 同声传译通话软件，适用于 Teams / WhatsApp / Telegram（软件版与网页版）通话。
-当前版本 **v2.0.0**。
+当前版本 **v2.0.1**。
 
 > **更名说明**：v2.0.0 起由「通话同传 LiveCallTranslate」更名为
 > 「声桥同传 VoiceBridge」。设置目录（`%APPDATA%\LiveCallTranslate`）与
@@ -24,7 +24,7 @@
 - **一键适配内置**：自检/修复含 VB-CABLE 官方下载签名校验安装、
   Voicemeeter 保留/正规卸载二选一（卸载前备份、绝不删文件夹）、
   Key 配置引导、GitHub 查询 403 时重定向兜底。
-- **术语表**：增删改、CSV/JSON 导入导出、太阳能/监控/售后行业预置词；
+- **术语表**：默认空表，自己增删改、CSV/JSON 导入导出；
   经 Gemini Live 官方 `systemInstruction` 注入（setup 被拒自动去掉重试），
   字幕侧后处理替换兜底。
 
@@ -189,6 +189,12 @@ https://github.com/softova/VoiceBridge/releases
 - 回声抑制：B 路中文播报期间+300ms 门控 A 路麦克风（高电平可打断），
   自身 TTS 文本相似去重不回译，防中英反复循环；戴耳机可根除。
 
+## v2.0.1（术语表默认空表）
+
+- 删除全部预置术语，术语表默认空表，用户自行添加；增删改、
+  CSV/JSON 导入导出保留。升级时若旧预置仍为原样自动清空，
+  用户自加/改过的条目保留。
+
 ## v2.0.0（声桥同传 VoiceBridge：对齐+串音+适配+术语表）
 
 - 更名声桥同传 VoiceBridge，版本 2.0.0；设置目录与 exe 文件名沿用，
@@ -203,6 +209,5 @@ https://github.com/softova/VoiceBridge/releases
 - 一键适配：修复流程检测到 Voicemeeter 时二选一保留/正规卸载
   （备份卸载项+端点+默认，官方卸载程序先静默后引导，回读注册表验证）；
   Key 缺失时给出 aistudio.google.com/apikey 创建→粘贴→测试→保存全步骤。
-- 术语表：预置 60 条太阳能/监控/售后中英对照；增删改、CSV/JSON
-  导入导出（合并去重）、恢复预置；注入双会话 systemInstruction，
-  字幕后处理替换残留术语；设置里可关。
+- 术语表：增删改、CSV/JSON 导入导出（合并去重）；注入双会话
+  systemInstruction，字幕后处理替换残留术语；设置里可关。
