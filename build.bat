@@ -1,5 +1,5 @@
 @echo off
-rem VoiceBridge v2.1.0 build (exe name kept LiveCallTranslate.exe) (.NET Framework 4.8 csc, single exe)
+rem VoiceBridge v2.2.0 build (exe name kept LiveCallTranslate.exe) (.NET Framework 4.8 csc, single exe)
 set CSC=%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe
 if not exist "%CSC%" set CSC=%WINDIR%\Microsoft.NET\Framework\v4.0.30319\csc.exe
 "%CSC%" /nologo /target:exe /out:LiveCallTranslate.exe ^
@@ -9,5 +9,5 @@ if not exist "%CSC%" set CSC=%WINDIR%\Microsoft.NET\Framework\v4.0.30319\csc.exe
   /reference:System.Drawing.dll /reference:System.Windows.Forms.dll ^
   /reference:System.Security.dll /reference:System.Web.Extensions.dll /reference:Microsoft.VisualBasic.dll /reference:System.IO.Compression.dll ^
   /reference:System.IO.Compression.FileSystem.dll ^
-  Program.cs Ui.cs UiTest.cs Repair.cs Audio.cs GeminiLive.cs Settings.cs Assistant.cs Updater.cs Align.cs Glossary.cs Features.cs
+  Program.cs Ui.cs UiTest.cs Repair.cs Audio.cs GeminiLive.cs Settings.cs Assistant.cs Updater.cs Align.cs Glossary.cs Features.cs History.cs
 echo exit=%ERRORLEVEL%
