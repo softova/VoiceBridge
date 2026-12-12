@@ -46,6 +46,7 @@ namespace LiveCallTranslate
         public int RecordMode = 0; // 0不录 1只录我 2只录对方 3双路
         public string SceneName = "";
         public int SubtitleOpacity = 100; // 55..100
+        public int ThemeIndex = 0; // v2.3.0 五主题 0深蓝青橙 1午夜荧光 2深紫粉 3炭灰金 4海洋青珊瑚
     }
 
     public static class SettingsStore
