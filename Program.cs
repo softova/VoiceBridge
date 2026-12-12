@@ -17,14 +17,14 @@ using System.Reflection;
 [assembly: AssemblyTitle("声桥同传 VoiceBridge")]
 [assembly: AssemblyProduct("VoiceBridge")]
 [assembly: AssemblyDescription("Simultaneous interpretation for Teams/WhatsApp/Telegram calls")]
-[assembly: AssemblyVersion("2.2.0.0")]
-[assembly: AssemblyFileVersion("2.2.0.0")]
+[assembly: AssemblyVersion("2.3.0.0")]
+[assembly: AssemblyFileVersion("2.3.0.0")]
 
 namespace LiveCallTranslate
 {
     static class Program
     {
-        public const string Version = "2.2.0";
+        public const string Version = "2.3.0";
         public const string AppName = "声桥同传";
         public const string UpdateUrl = "https://github.com/softova/VoiceBridge/releases";
 
@@ -869,7 +869,7 @@ namespace LiveCallTranslate
         DateTime _micActiveUntilUtc = DateTime.MinValue;
         DateTime _earPlayingUntilUtc = DateTime.MinValue; // B路中文播报预计结束
         public long EchoGatedFrames;
-        DualRecorder _recorder; // v2.2.0 录音（默认关）
+        DualRecorder _recorder; // v2.3.0 录音（默认关）
         public string RecordFile { get { return _recorder != null ? _recorder.FilePath : ""; } }
         // v2.1.0 打字播报/话术板播报状态
         bool _speakBusy;
