@@ -17,14 +17,14 @@ using System.Reflection;
 [assembly: AssemblyTitle("声桥同传 VoiceBridge")]
 [assembly: AssemblyProduct("VoiceBridge")]
 [assembly: AssemblyDescription("Simultaneous interpretation for Teams/WhatsApp/Telegram calls")]
-[assembly: AssemblyVersion("2.1.0.0")]
-[assembly: AssemblyFileVersion("2.1.0.0")]
+[assembly: AssemblyVersion("2.2.0.0")]
+[assembly: AssemblyFileVersion("2.2.0.0")]
 
 namespace LiveCallTranslate
 {
     static class Program
     {
-        public const string Version = "2.1.0";
+        public const string Version = "2.2.0";
         public const string AppName = "声桥同传";
         public const string UpdateUrl = "https://github.com/softova/VoiceBridge/releases";
 
@@ -131,12 +131,13 @@ namespace LiveCallTranslate
                         new AlignForm(settings, null),
                         new GlossaryForm(settings),
                         new PhraseForm(settings, null, null),
+                        new HistoryForm(settings, null),
                         new FailurePromptForm("翻译模式启动失败",
                             "未填谷歌 API Key，请在设置里填入（本机加密保存）。填好后回到主界面点「翻译模式」即可开始同传。",
                             true),
                     };
                     string[] names = new string[]
-                        { "main", "settings", "subtitle", "repair", "selftest", "align", "glossary", "phrase", "failure" };
+                        { "main", "settings", "subtitle", "repair", "selftest", "align", "glossary", "phrase", "history", "failure" };
                     for (int i = 0; i < forms.Length; i++)
                     {
                         var f = forms[i];
@@ -206,6 +207,8 @@ namespace LiveCallTranslate
                 return GlossaryStore.RunSelfTest();
             if (args.Length > 0 && args[0] == "--test-features")
                 return FeaturesSelfTest.Run();
+            if (args.Length > 0 && args[0] == "--test-history")
+                return HistorySelfTest.Run();
             if (args.Length > 0 && args[0] == "--test-mix-logic")
                 return Acceptance.TestMixLogic();
             if (args.Length > 0 && args[0] == "--test-glossary-setup")
@@ -866,6 +869,8 @@ namespace LiveCallTranslate
         DateTime _micActiveUntilUtc = DateTime.MinValue;
         DateTime _earPlayingUntilUtc = DateTime.MinValue; // B路中文播报预计结束
         public long EchoGatedFrames;
+        DualRecorder _recorder; // v2.2.0 录音（默认关）
+        public string RecordFile { get { return _recorder != null ? _recorder.FilePath : ""; } }
         // v2.1.0 打字播报/话术板播报状态
         bool _speakBusy;
         int _speakGen;
@@ -991,6 +996,7 @@ namespace LiveCallTranslate
                 _mic.Frames += frames =>
                 {
                     MicLevel = Rms(frames);
+                    if (_recorder != null) _recorder.WriteMine(frames);
                     if (MicLevel > 0.02) _micActiveUntilUtc = DateTime.UtcNow.AddMilliseconds(400);
                     if (_s.MyVoiceOn && _cable != null) _cable.Write(frames);
                 };
@@ -998,6 +1004,7 @@ namespace LiveCallTranslate
                     _peer.Frames += frames =>
                     {
                         PeerLevel = Rms(frames);
+                        if (_recorder != null) _recorder.WritePeer(frames);
                         if (_s.PeerVoiceOn && _ear != null) _ear.Write(frames);
                     };
                 _mic.Start();
@@ -1032,6 +1039,7 @@ namespace LiveCallTranslate
                 _mic.Frames += frames =>
                 {
                     MicLevel = Rms(frames);
+                    if (_recorder != null) _recorder.WriteMine(frames);
                     if (MicLevel > 0.02) _micActiveUntilUtc = DateTime.UtcNow.AddMilliseconds(400);
                     if (_s.MyVoiceOn && _liveA != null)
                     {
@@ -1048,6 +1056,7 @@ namespace LiveCallTranslate
                     _peer.Frames += frames =>
                     {
                         PeerLevel = Rms(frames);
+                        if (_recorder != null) _recorder.WritePeer(frames);
                         bool feed = SubtitleLogic.ShouldFeedPeer(_peerFellBack,
                             PeerLevel, MicLevel, DateTime.UtcNow < _micActiveUntilUtc);
                         if (feed) { PeerFedFrames += frames.Length; if (_liveB != null) _liveB.SendAudio48k(frames); }
@@ -1057,6 +1066,11 @@ namespace LiveCallTranslate
                 SetStatus(ModeLogic.CurrentLine(Mode.Translate, false, null) + "｜" + Langs.Name(_s.MyLang) + "→" + Langs.Name(_s.PeerLang) + "发过去，对方→" + Langs.Name(_s.MyLang) + "字幕+语音");
             }
 
+            if (_s.RecordMode > 0)
+            {
+                try { _recorder = new DualRecorder(_s.RecordMode); }
+                catch { _recorder = null; }
+            }
             // 看门狗：直通与AI解耦，流死了自动重建，AI挂了正常模式不断声
             _watchdog = new System.Threading.Timer(_ => WatchdogTick(), null, 1000, 2000);
         }
@@ -1312,6 +1326,8 @@ namespace LiveCallTranslate
             {
                 try { if (d != null) d.Dispose(); } catch { }
             }
+            if (_recorder != null)
+            { try { _recorder.Dispose(); } catch { } _recorder = null; }
             _mic = _peer = _web = null; _cable = _ear = null; _liveA = _liveB = null;
             MicLevel = PeerLevel = WebLevel = 0; WebSource = "";
         }
