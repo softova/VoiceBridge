@@ -15,26 +15,107 @@ namespace LiveCallTranslate
 {
     static class Theme
     {
-        public static readonly Color DeepTeal = Color.FromArgb(7, 89, 105);
-        public static readonly Color Teal = Color.FromArgb(13, 148, 136);
-        public static readonly Color Blue = Color.FromArgb(37, 99, 235);
-        public static readonly Color Orange = Color.FromArgb(249, 115, 22);
-        public static readonly Color Ink = Color.FromArgb(18, 38, 54);
-        public static readonly Color Muted = Color.FromArgb(100, 118, 135);
-        public static readonly Color Bg = Color.FromArgb(238, 243, 248);
-        public static readonly Color Card = Color.White;
-        public static readonly Color Border = Color.FromArgb(205, 218, 230);
-        public static readonly Color Soft = Color.FromArgb(244, 248, 251);
+        // v2.3.0 F 版式五主题：深色底+左右双框，全部窗口跟随
+        public static readonly string[] Names =
+            { "深蓝青橙", "午夜荧光", "深紫粉", "炭灰金", "海洋青珊瑚" };
+        public static int Current;
+        public static Color DeepTeal, Teal, Blue, Orange, Ink, Muted, Bg, Card,
+            Border, Soft, Panel, Mine, Peer, HeaderText;
         public const string FontName = "Microsoft YaHei UI";
-        public static readonly Color GreenBg = Color.FromArgb(236, 248, 243);
-        public static readonly Color GreenBorder = Color.FromArgb(120, 205, 165);
-        public static readonly Color GreenText = Color.FromArgb(18, 95, 62);
-        public static readonly Color YellowBg = Color.FromArgb(255, 248, 224);
-        public static readonly Color YellowBorder = Color.FromArgb(240, 200, 90);
-        public static readonly Color YellowText = Color.FromArgb(133, 95, 0);
-        public static readonly Color RedBg = Color.FromArgb(253, 236, 234);
-        public static readonly Color RedBorder = Color.FromArgb(240, 150, 140);
-        public static readonly Color RedText = Color.FromArgb(165, 35, 25);
+        public static Color GreenBg, GreenBorder, GreenText, YellowBg,
+            YellowBorder, YellowText, RedBg, RedBorder, RedText;
+        // 每主题: Bg,Card,Panel,Border,Ink,Muted,AccentA(左/我),AccentB(右/对方),Header1,Header2
+        static readonly int[][] Palettes =
+        {
+            new[]{ 10,22,40, 16,34,58, 13,28,48, 42,72,105, 235,243,252, 150,175,200, 56,189,248, 249,115,22, 8,47,73, 14,80,120 },
+            new[]{ 5,10,8, 10,20,16, 8,16,13, 30,70,50, 230,255,240, 140,190,160, 74,222,128, 163,230,53, 4,30,20, 10,70,45 },
+            new[]{ 24,12,44, 38,20,66, 30,16,56, 86,58,140, 245,238,255, 190,170,220, 167,139,250, 244,114,182, 46,16,101, 109,40,217 },
+            new[]{ 28,27,25, 42,40,36, 34,33,30, 92,84,66, 250,246,235, 195,185,165, 212,175,55, 245,230,200, 50,45,35, 110,90,40 },
+            new[]{ 6,32,38, 10,48,56, 8,40,48, 30,95,105, 235,252,252, 150,205,210, 45,212,191, 251,113,133, 4,60,70, 8,110,120 },
+        };
+        static Color C(int[] a, int i) { return Color.FromArgb(a[i], a[i+1], a[i+2]); }
+        public static void Apply(int idx)
+        {
+            Current = Math.Max(0, Math.Min(Palettes.Length - 1, idx));
+            var a = Palettes[Current];
+            Bg = C(a,0); Card = C(a,3); Panel = C(a,6); Border = C(a,9);
+            Ink = C(a,12); Muted = C(a,15); Mine = C(a,18); Peer = C(a,21);
+            DeepTeal = C(a,24); Blue = C(a,27);
+            Teal = Mine; Orange = Peer; Soft = Panel;
+            HeaderText = Color.FromArgb(205, 230, 245);
+            GreenBg = Color.FromArgb(14, 52, 38); GreenBorder = Color.FromArgb(52, 160, 110);
+            GreenText = Color.FromArgb(140, 240, 190);
+            YellowBg = Color.FromArgb(58, 46, 12); YellowBorder = Color.FromArgb(200, 160, 60);
+            YellowText = Color.FromArgb(255, 224, 130);
+            RedBg = Color.FromArgb(64, 22, 20); RedBorder = Color.FromArgb(200, 90, 80);
+            RedText = Color.FromArgb(255, 170, 160);
+        }
+        static Theme() { Apply(0); }
+        // 主题切换时把已打开窗口的旧配色逐控件换成新配色（精确匹配映射）
+        public static void RecolorAll(int oldIdx)
+        {
+            var o = Palettes[Math.Max(0, Math.Min(Palettes.Length - 1, oldIdx))];
+            var n = Palettes[Current];
+            var map = new Dictionary<int, Color>();
+            for (int i = 0; i < 30; i += 3) map[C(o,i).ToArgb()] = C(n,i);
+            // 状态色与白色文字不映射；旧浅色残留统一收敛到新面板色
+            foreach (Form f in Application.OpenForms) Recolor(f, map);
+        }
+        static void Recolor(Control c, Dictionary<int, Color> map)
+        {
+            try
+            {
+                Color v;
+                if (map.TryGetValue(c.BackColor.ToArgb(), out v)) c.BackColor = v;
+                if (map.TryGetValue(c.ForeColor.ToArgb(), out v)) c.ForeColor = v;
+                var rp = c as RoundedPanel;
+                if (rp != null)
+                {
+                    Color fc = rp.FillColor, bc = rp.BorderColor;
+                    if (map.TryGetValue(fc.ToArgb(), out v)) rp.FillColor = v;
+                    if (map.TryGetValue(bc.ToArgb(), out v)) rp.BorderColor = v;
+                }
+                var btn = c as Button;
+                if (btn != null && btn.FlatStyle == FlatStyle.Flat)
+                {
+                    if (map.TryGetValue(btn.FlatAppearance.BorderColor.ToArgb(), out v))
+                        btn.FlatAppearance.BorderColor = v;
+                    if (map.TryGetValue(btn.FlatAppearance.MouseOverBackColor.ToArgb(), out v))
+                        btn.FlatAppearance.MouseOverBackColor = v;
+                }
+                if (c is TextBox || c is ComboBox || c is ListBox)
+                {
+                    c.BackColor = Theme.Card; c.ForeColor = Theme.Ink;
+                    var cb = c as ComboBox;
+                    if (cb != null)
+                    {
+                        cb.FlatStyle = FlatStyle.Flat;
+                        if (cb.Tag == null)
+                        {
+                            cb.Tag = "themed";
+                            cb.DrawMode = DrawMode.OwnerDrawFixed;
+                            cb.DrawItem += (o, e) =>
+                            {
+                                e.DrawBackground();
+                                if (e.Index >= 0)
+                                {
+                                    var item = ((ComboBox)o).Items[e.Index];
+                                    using (var b = new SolidBrush(Theme.Ink))
+                                        e.Graphics.DrawString(item.ToString(),
+                                            e.Font, b, e.Bounds.X + 4, e.Bounds.Y + 2);
+                                }
+                            };
+                        }
+                    }
+                }
+                var rtb = c as RichTextBox;
+                if (rtb != null && map.TryGetValue(rtb.BackColor.ToArgb(), out v))
+                    rtb.BackColor = v;
+                c.Invalidate();
+            }
+            catch { }
+            foreach (Control ch in c.Controls) Recolor(ch, map);
+        }
 
         public static GraphicsPath Rounded(Rectangle r, int radius)
         {
@@ -108,7 +189,7 @@ namespace LiveCallTranslate
             FlatAppearance.BorderSize = 0;
             BackColor = Theme.Bg;
             Cursor = Cursors.Hand;
-            Height = 58;
+            Height = 46;
             Dock = DockStyle.Fill;
             Margin = new Padding(4, 2, 4, 2);
         }
@@ -133,29 +214,29 @@ namespace LiveCallTranslate
                 }
                 else
                 {
-                    using (var b = new SolidBrush(Color.FromArgb(233, 238, 244))) g.FillPath(b, path);
+                    using (var b = new SolidBrush(Theme.Panel)) g.FillPath(b, path);
                     using (var pen = new Pen(Theme.Border, 2)) g.DrawPath(pen, path);
                 }
             }
-            Color tc = _selected ? Color.White : Color.FromArgb(90, 105, 120);
-            Color sc = _selected ? Color.FromArgb(225, 245, 250) : Color.FromArgb(130, 145, 160);
+            Color tc = _selected ? Color.White : Theme.Ink;
+            Color sc = _selected ? Color.FromArgb(225, 245, 250) : Theme.Muted;
             using (var f = new Font(Theme.FontName, 14.5f, FontStyle.Bold))
             using (var b = new SolidBrush(tc))
-                g.DrawString(Title, f, b, 16, 3);
+                g.DrawString(Title, f, b, 16, 1);
             using (var f = new Font(Theme.FontName, 9.5f))
             using (var b = new SolidBrush(sc))
-                g.DrawString(Sub, f, b, 16, 27);
+                g.DrawString(Sub, f, b, 16, 24);
             // 状态徽标：选中=橙色「✓ 当前模式 · 运行中」，未选=灰色提示，肉眼一眼可辨
             string badge = _selected ? "✓ 当前模式 · 运行中" : StateHint;
             using (var f = new Font(Theme.FontName, 10f, FontStyle.Bold))
             {
                 var sz = g.MeasureString(badge, f);
                 int bw = (int)sz.Width + 24, bh = 21;
-                var br = new Rectangle(16, Height - bh - 5, bw, bh);
+                var br = new Rectangle(Math.Max(16, Width - bw - 10), (Height - bh) / 2, bw, bh);
                 using (var path = Theme.Rounded(br, 14))
-                using (var b = new SolidBrush(_selected ? Theme.Orange : Color.FromArgb(215, 224, 233)))
+                using (var b = new SolidBrush(_selected ? Theme.Orange : Theme.Border))
                     g.FillPath(b, path);
-                using (var b = new SolidBrush(_selected ? Color.White : Color.FromArgb(95, 110, 125)))
+                using (var b = new SolidBrush(_selected ? Color.White : Theme.Ink))
                     g.DrawString(badge, f, b, br.X + 12, br.Y + 4);
             }
         }
@@ -182,7 +263,7 @@ namespace LiveCallTranslate
             g.Clear(Parent != null ? Parent.BackColor : Theme.Card);
             var r = new Rectangle(1, 3, 56, 27);
             using (var path = Theme.Rounded(r, 13))
-            using (var b = new SolidBrush(Checked ? Theme.Teal : Color.FromArgb(195, 205, 215)))
+            using (var b = new SolidBrush(Checked ? Theme.Teal : Theme.Border))
                 g.FillPath(b, path);
             int kx = Checked ? 31 : 5;
             using (var b = new SolidBrush(Color.White))
@@ -220,7 +301,7 @@ namespace LiveCallTranslate
             g.Clear(Parent != null ? Parent.BackColor : Theme.Card);
             var r = new Rectangle(0, 2, Width - 1, Height - 5);
             using (var path = Theme.Rounded(r, 7))
-            using (var b = new SolidBrush(Color.FromArgb(226, 233, 240)))
+            using (var b = new SolidBrush(Theme.Border))
                 g.FillPath(b, path);
             int w = (int)(r.Width * _level);
             if (w > 14)
@@ -311,6 +392,12 @@ namespace LiveCallTranslate
         TrackBar _volMy, _volWeb, _volPeer;
         SubtitleForm _subtitle;
         TextBox _txtTyped;
+        RichTextBox _mainMine, _mainPeer;
+        Button _btnCrosstalk;
+        ComboBox _cmbTheme;
+        internal int ThemeIndexForTest { get { return Theme.Current; } }
+        internal string MainMineTextForTest { get { return _mainMine.Text; } }
+        internal string MainPeerTextForTest { get { return _mainPeer.Text; } }
         Label _typedStatus;
         System.Windows.Forms.Timer _uiTimer;
         internal string TypedStatusForTest { get { return _typedStatus.Text; } }
@@ -321,20 +408,21 @@ namespace LiveCallTranslate
         public MainForm()
         {
             _s = SettingsStore.Load();
+            Theme.Apply(_s.ThemeIndex);
             _ctl = new Controller(_s);
             Text = "声桥同传 VoiceBridge";
             Icon = Theme.LoadIcon();
             Font = new Font(Theme.FontName, 11f);
             BackColor = Theme.Bg;
-            MinimumSize = new Size(540, 600);
-            Size = new Size(600, 740);
+            MinimumSize = new Size(940, 760);
+            Size = new Size(1080, 820);
             StartPosition = FormStartPosition.CenterScreen;
-            AutoScroll = true;
+            AutoScroll = false;
 
             var root = new TableLayoutPanel
             {
                 Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2,
-                Padding = new Padding(0), AutoScroll = true, BackColor = Theme.Bg
+                Padding = new Padding(0), AutoScroll = false, BackColor = Theme.Bg
             };
             root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -358,42 +446,94 @@ namespace LiveCallTranslate
             var sub = new Label
             {
                 Text = "VoiceBridge · 同声传译通话", AutoSize = true,
-                ForeColor = Color.FromArgb(205, 230, 245),
+                ForeColor = Theme.HeaderText,
                 Font = new Font(Theme.FontName, 9f),
                 Location = new Point(58, 24), BackColor = Color.Transparent
             };
             var ver = new Label
             {
                 Text = "v" + Program.Version, AutoSize = true,
-                ForeColor = Theme.Blue, BackColor = Color.White,
+                ForeColor = Theme.Blue, BackColor = Theme.Card,
                 Font = new Font(Theme.FontName, 10f, FontStyle.Bold),
                 Padding = new Padding(10, 4, 10, 4),
                 Anchor = AnchorStyles.Top | AnchorStyles.Right
             };
+            _cmbTheme = new ComboBox
+            {
+                Name = "cmbTheme", Width = 128, Height = 28,
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                Font = new Font(Theme.FontName, 10.5f),
+                BackColor = Theme.Card, ForeColor = Theme.Ink,
+                Anchor = AnchorStyles.Top | AnchorStyles.Right
+            };
+            foreach (var n in Theme.Names) _cmbTheme.Items.Add("主题 · " + n);
+            _cmbTheme.SelectedIndex = Theme.Current;
+            _cmbTheme.SelectedIndexChanged += (o, e) => SwitchTheme(_cmbTheme.SelectedIndex);
             head.Controls.Add(logo); head.Controls.Add(title);
-            head.Controls.Add(sub); head.Controls.Add(ver);
-            head.Resize += (o, e) => { ver.Location = new Point(head.Width - ver.Width - 22, 10); };
+            head.Controls.Add(sub); head.Controls.Add(ver); head.Controls.Add(_cmbTheme);
+            head.Resize += (o, e) =>
+            {
+                ver.Location = new Point(head.Width - ver.Width - 22, 10);
+                _cmbTheme.Location = new Point(head.Width - ver.Width - _cmbTheme.Width - 34, 7);
+            };
             root.Controls.Add(head, 0, 0);
 
             var body = new TableLayoutPanel
             {
-                Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 9,
+                Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 10,
                 Padding = new Padding(10, 2, 10, 0), BackColor = Theme.Bg
             };
             body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            for (int i = 0; i < 9; i++) body.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            for (int i = 0; i < 10; i++)
+                body.RowStyles.Add(i == 1
+                    ? new RowStyle(SizeType.Absolute, 125)
+                    : new RowStyle(SizeType.AutoSize));
             root.Controls.Add(body, 0, 1);
 
-            var modes = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, AutoSize = true, BackColor = Theme.Bg };
-            modes.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-            modes.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            var modes = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, AutoSize = true, BackColor = Theme.Bg };
+            modes.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 38));
+            modes.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 38));
+            modes.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 24));
             _btnNormal = new ModeCard { Name = "btnNormal", Title = "正常模式", Sub = "原声直通" };
             _btnTranslate = new ModeCard { Name = "btnTranslate", Title = "翻译模式", Sub = Langs.Name(_s.MyLang) + " → " + Langs.Name(_s.PeerLang) + " · 对方→" + Langs.Name(_s.MyLang) };
             _btnNormal.Click += (o, e) => SwitchMode(Mode.Normal);
             _btnTranslate.Click += (o, e) => SwitchMode(Mode.Translate);
+            _btnCrosstalk = new Button
+            {
+                Name = "btnCrosstalk", Text = "串音混音 · 关", Height = 46,
+                Dock = DockStyle.Fill, Margin = new Padding(4, 2, 4, 2),
+                FlatStyle = FlatStyle.Flat, BackColor = Theme.Panel,
+                ForeColor = Theme.Ink, Cursor = Cursors.Hand,
+                Font = new Font(Theme.FontName, 13f, FontStyle.Bold)
+            };
+            _btnCrosstalk.FlatAppearance.BorderColor = Theme.Border;
+            _btnCrosstalk.Click += (o, e) =>
+            {
+                if (_chkWeb != null) _chkWeb.Checked = !_chkWeb.Checked;
+                SyncCrosstalkPill();
+            };
             modes.Controls.Add(_btnNormal, 0, 0);
             modes.Controls.Add(_btnTranslate, 1, 0);
+            modes.Controls.Add(_btnCrosstalk, 2, 0);
             body.Controls.Add(modes, 0, 0);
+
+            // F 版式：左右两个大字幕框（左我 / 右对方，独立滚动）
+            var dual = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1,
+                BackColor = Theme.Bg, Margin = new Padding(2, 2, 2, 2)
+            };
+            dual.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            dual.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            dual.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            Panel minePanel, peerPanel;
+            _mainMine = MainSubtitleBox("subtitleMineMain",
+                "● 我", Theme.Mine, out minePanel);
+            _mainPeer = MainSubtitleBox("subtitlePeerMain",
+                "● 对方", Theme.Peer, out peerPanel);
+            dual.Controls.Add(minePanel, 0, 0);
+            dual.Controls.Add(peerPanel, 1, 0);
+            body.Controls.Add(dual, 0, 1);
 
             // 语言选择：我的语言 / 对方语言
             var langPanel = new TableLayoutPanel
@@ -413,7 +553,7 @@ namespace LiveCallTranslate
             langPanel.Controls.Add(_cmbPeerLang, 3, 0);
             _cmbMyLang.SelectedIndexChanged += (o, e) => OnLangChanged();
             _cmbPeerLang.SelectedIndexChanged += (o, e) => OnLangChanged();
-            body.Controls.Add(langPanel, 0, 1);
+            body.Controls.Add(langPanel, 0, 2);
 
             // 思考模式开关（醒目）：开=我说话走思考路，关=正常同传
             var thinkPanel = new TableLayoutPanel
@@ -448,7 +588,7 @@ namespace LiveCallTranslate
             thinkPanel.Controls.Add(thinkLabel, 0, 0);
             thinkPanel.Controls.Add(_chkThink, 1, 0);
             thinkPanel.Controls.Add(_thinkState, 2, 0);
-            body.Controls.Add(thinkPanel, 0, 2);
+            body.Controls.Add(thinkPanel, 0, 3);
 
             // 路线模式一/二标签：自检自动推荐，可手动切换落盘
             var routePanel = new TableLayoutPanel
@@ -473,7 +613,7 @@ namespace LiveCallTranslate
             };
             routePanel.Controls.Add(_routeHint, 0, 1);
             routePanel.SetColumnSpan(_routeHint, 2);
-            body.Controls.Add(routePanel, 0, 3);
+            body.Controls.Add(routePanel, 0, 4);
 
             var statusCard = new RoundedPanel
             {
@@ -490,7 +630,7 @@ namespace LiveCallTranslate
             };
             _status = new Label
             {
-                Text = "正在自检…", AutoSize = true, MaximumSize = new Size(520, 0),
+                Text = "正在自检…", AutoSize = true, MaximumSize = new Size(960, 0),
                 ForeColor = Theme.YellowText,
                 Font = new Font(Theme.FontName, 11f, FontStyle.Bold),
                 BackColor = Color.Transparent
@@ -498,14 +638,14 @@ namespace LiveCallTranslate
             _engine = new Label
             {
                 Text = "引擎：—　抓声：—", AutoSize = true, ForeColor = Theme.Muted,
-                MaximumSize = new Size(520, 0),
+                MaximumSize = new Size(960, 0),
                 Font = new Font(Theme.FontName, 9.5f), BackColor = Color.Transparent,
                 Margin = new Padding(0, 2, 0, 0)
             };
             _micWarn = new Label
             {
                 Text = "", AutoSize = true, Visible = false,
-                MaximumSize = new Size(520, 0),
+                MaximumSize = new Size(960, 0),
                 ForeColor = Theme.RedText,
                 Font = new Font(Theme.FontName, 9.5f, FontStyle.Bold),
                 BackColor = Color.Transparent, Margin = new Padding(0, 4, 0, 0)
@@ -524,7 +664,7 @@ namespace LiveCallTranslate
             _alignLine = new Label
             {
                 Name = "alignLine", Text = "设备对齐检测中…", AutoSize = true,
-                MaximumSize = new Size(520, 0),
+                MaximumSize = new Size(960, 0),
                 ForeColor = Theme.Muted,
                 Font = new Font(Theme.FontName, 9.5f, FontStyle.Bold),
                 BackColor = Color.Transparent, Margin = new Padding(0, 4, 0, 0)
@@ -547,14 +687,14 @@ namespace LiveCallTranslate
             statusFlow.Controls.Add(_btnAlignFix);
             statusFlow.Controls.Add(_btnRepair);
             statusCard.Controls.Add(statusFlow);
-            body.Controls.Add(statusCard, 0, 4);
+            body.Controls.Add(statusCard, 0, 5);
 
             var ctrlCard = new RoundedPanel
             {
                 Dock = DockStyle.Fill, AutoSize = true,
                 Margin = new Padding(6, 1, 6, 1), Padding = new Padding(12, 2, 12, 2)
             };
-            var ctrls = new TableLayoutPanel { Width = 518, ColumnCount = 3, AutoSize = true, BackColor = Color.Transparent };
+            var ctrls = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, AutoSize = true, BackColor = Color.Transparent };
             ctrls.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 196));
             ctrls.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 76));
             ctrls.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -568,27 +708,31 @@ namespace LiveCallTranslate
             _chkMy.Name = "chkMy"; _chkWeb.Name = "chkWeb"; _chkPeer.Name = "chkPeer";
             _volMy.Name = "volMy"; _volWeb.Name = "volWeb"; _volPeer.Name = "volPeer";
             _chkMy.CheckedChanged += (o, e) => { _s.MyVoiceOn = _chkMy.Checked; SaveAndApply(); };
-            _chkWeb.CheckedChanged += (o, e) => { _ctl.SetWebVoice(_chkWeb.Checked); SaveAndApply(); };
+            _chkWeb.CheckedChanged += (o, e) => { _ctl.SetWebVoice(_chkWeb.Checked); SaveAndApply(); SyncCrosstalkPill(); };
             _chkPeer.CheckedChanged += (o, e) => { _s.PeerVoiceOn = _chkPeer.Checked; SaveAndApply(); };
             _volMy.Scroll += (o, e) => { _s.MyVoiceVol = _volMy.Value; SaveAndApply(); };
             _volWeb.Scroll += (o, e) => { _s.WebVoiceVol = _volWeb.Value; SaveAndApply(); };
             _volPeer.Scroll += (o, e) => { _s.PeerVoiceVol = _volPeer.Value; SaveAndApply(); };
 
-            var bars = new TableLayoutPanel { Width = 518, ColumnCount = 2, AutoSize = true, BackColor = Color.Transparent, Margin = new Padding(0, 2, 0, 0) };
-            bars.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 196));
-            bars.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            var bars = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 6, AutoSize = true, BackColor = Color.Transparent, Margin = new Padding(0, 2, 0, 0) };
+            bars.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 76));
+            bars.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33));
+            bars.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 76));
+            bars.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33));
+            bars.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 76));
+            bars.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 34));
             bars.Controls.Add(BarLabel("我的电平"), 0, 0);
             _micBar = new LevelBar(); bars.Controls.Add(_micBar, 1, 0);
-            bars.Controls.Add(BarLabel("对方电平"), 0, 1);
-            _peerBar = new LevelBar(); bars.Controls.Add(_peerBar, 1, 1);
-            bars.Controls.Add(BarLabel("串音电平"), 0, 2);
-            _webBar = new LevelBar(); bars.Controls.Add(_webBar, 1, 2);
+            bars.Controls.Add(BarLabel("对方电平"), 2, 0);
+            _peerBar = new LevelBar(); bars.Controls.Add(_peerBar, 3, 0);
+            bars.Controls.Add(BarLabel("串音电平"), 4, 0);
+            _webBar = new LevelBar(); bars.Controls.Add(_webBar, 5, 0);
 
             var ctrlFlow = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = false, FlowDirection = FlowDirection.TopDown, BackColor = Color.Transparent };
             ctrlFlow.Controls.Add(ctrls);
             ctrlFlow.Controls.Add(bars);
             ctrlCard.Controls.Add(ctrlFlow);
-            body.Controls.Add(ctrlCard, 0, 5);
+            body.Controls.Add(ctrlCard, 0, 6);
 
             // v2.1.0 打字播报：输入文字翻译合成播给对方（Enter 发送）
             var typedPanel = new TableLayoutPanel
@@ -644,7 +788,7 @@ namespace LiveCallTranslate
             typedPanel.Controls.Add(btnTypedStop, 2, 0);
             typedPanel.Controls.Add(_typedStatus, 0, 1);
             typedPanel.SetColumnSpan(_typedStatus, 3);
-            body.Controls.Add(typedPanel, 0, 6);
+            body.Controls.Add(typedPanel, 0, 7);
 
             var btns = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 8, AutoSize = true, BackColor = Theme.Bg };
             for (int i = 0; i < 8; i++) btns.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / 8));
@@ -690,16 +834,16 @@ namespace LiveCallTranslate
             btns.Controls.Add(bAlign, 2, 0); btns.Controls.Add(bGloss, 3, 0);
             btns.Controls.Add(bPhrase, 4, 0); btns.Controls.Add(bSub, 5, 0);
             btns.Controls.Add(bHist, 6, 0); btns.Controls.Add(bSet, 7, 0);
-            body.Controls.Add(btns, 0, 7);
+            body.Controls.Add(btns, 0, 8);
 
             var foot = new Label
             {
                 Text = FooterText(),
                 ForeColor = Theme.Muted, AutoSize = true, Dock = DockStyle.Fill,
-                TextAlign = ContentAlignment.TopCenter, MaximumSize = new Size(540, 0),
+                TextAlign = ContentAlignment.TopCenter, MaximumSize = new Size(1000, 0),
                 Font = new Font(Theme.FontName, 8.5f), Margin = new Padding(6, 0, 6, 0)
             };
-            body.Controls.Add(foot, 0, 8);
+            body.Controls.Add(foot, 0, 9);
 
             _ctl.StatusChanged += t =>
             {
@@ -709,6 +853,7 @@ namespace LiveCallTranslate
             _ctl.Subtitle += (isMine, orig, trans) =>
             {
                 if (_sessionActive) _capture.AddFragment(isMine, orig, trans);
+                try { BeginInvoke((Action)(() => AddMainFragment(isMine, orig, trans))); } catch { }
                 if (_subtitle == null || _subtitle.IsDisposed) return;
                 try { _subtitle.BeginInvoke((Action)(() => _subtitle.AddFragment(isMine, orig, trans))); } catch { }
             };
@@ -721,7 +866,7 @@ namespace LiveCallTranslate
                     _micBar.Level = _ctl.MicLevel;
                     _peerBar.Level = _ctl.PeerLevel;
                     _webBar.Level = _ctl.WebLevel;
-                    if (++_alignTick >= 33) { _alignTick = 0; RefreshAlign(); }
+                    if (++_alignTick >= 33) { _alignTick = 0; RefreshAlign(); Theme.RecolorAll(Theme.Current); }
                     RefreshStatus();
                 }
                 catch (Exception ex) { CrashLog.Write("界面定时器", ex); }
@@ -732,7 +877,7 @@ namespace LiveCallTranslate
             {
                 if (_startupChecked) return;
                 _startupChecked = true;
-                try { RunStartupHealth(); RefreshAlign(); }
+                try { Theme.RecolorAll(Theme.Current); RunStartupHealth(); RefreshAlign(); }
                 catch (Exception ex) { CrashLog.Write("启动自检", ex); }
                 try { Updater.CleanupOld(); CheckUpdateAsync(false); }
                 catch (Exception ex) { CrashLog.Write("自动更新", ex); }
@@ -747,6 +892,80 @@ namespace LiveCallTranslate
             };
         }
 
+        RichTextBox MainSubtitleBox(string name, string head, Color accent,
+            out Panel panel)
+        {
+            panel = new Panel
+            {
+                Dock = DockStyle.Fill, Margin = new Padding(4, 2, 4, 2),
+                BackColor = Theme.Panel, BorderStyle = BorderStyle.FixedSingle,
+                Padding = new Padding(10, 6, 10, 8)
+            };
+            var title = new Label
+            {
+                Text = head, Dock = DockStyle.Top, Height = 28,
+                ForeColor = accent, BackColor = Color.Transparent,
+                Font = new Font(Theme.FontName, 14f, FontStyle.Bold)
+            };
+            var box = new RichTextBox
+            {
+                Name = name, Dock = DockStyle.Fill, ReadOnly = true,
+                BackColor = Theme.Panel, ForeColor = Theme.Ink,
+                BorderStyle = BorderStyle.None,
+                ScrollBars = RichTextBoxScrollBars.Vertical,
+                Font = new Font(Theme.FontName, 16f), HideSelection = true
+            };
+            panel.Controls.Add(box);
+            panel.Controls.Add(title);
+            return box;
+        }
+        internal void AddMainFragment(bool mine, string orig, string trans)
+        {
+            var box = mine ? _mainMine : _mainPeer;
+            if (box == null || box.IsDisposed) return;
+            orig = ZhConv.ToSimplified(orig ?? "");
+            trans = ZhConv.ToSimplified(trans ?? "");
+            if (orig.Length == 0 && trans.Length == 0) return;
+            box.SelectionStart = box.TextLength; box.SelectionLength = 0;
+            if (orig.Length > 0)
+            {
+                box.SelectionColor = Theme.Muted;
+                box.SelectionFont = new Font(Theme.FontName, 12f);
+                box.AppendText(orig + "\n");
+            }
+            if (trans.Length > 0)
+            {
+                box.SelectionColor = mine ? Theme.Mine : Theme.Peer;
+                box.SelectionFont = new Font(Theme.FontName, 17f, FontStyle.Bold);
+                box.AppendText(trans + "\n");
+            }
+            box.SelectionColor = Theme.Ink;
+            box.SelectionFont = new Font(Theme.FontName, 8f);
+            box.AppendText("\n");
+            box.SelectionStart = box.TextLength;
+            box.ScrollToCaret();
+        }
+        void SyncCrosstalkPill()
+        {
+            bool on = _chkWeb != null && _chkWeb.Checked;
+            _btnCrosstalk.Text = on ? "串音混音 · 开" : "串音混音 · 关";
+            _btnCrosstalk.BackColor = on ? Theme.Peer : Theme.Panel;
+            _btnCrosstalk.ForeColor = on ? Color.White : Theme.Ink;
+        }
+        internal void SwitchTheme(int idx)
+        {
+            if (idx < 0 || idx >= Theme.Names.Length) return;
+            int old = Theme.Current;
+            if (idx == old && _s.ThemeIndex == idx) return;
+            Theme.Apply(idx);
+            _s.ThemeIndex = idx;
+            SettingsStore.Save(_s);
+            Theme.RecolorAll(old);
+            if (_cmbTheme != null && _cmbTheme.SelectedIndex != idx)
+                _cmbTheme.SelectedIndex = idx;
+            SyncCrosstalkPill();
+            RefreshStatus();
+        }
         static Label BarLabel(string t)
         {
             return new Label
@@ -867,7 +1086,7 @@ namespace LiveCallTranslate
                 pair.B.BackColor = sel ? Theme.Teal : Theme.Card;
                 pair.B.ForeColor = sel ? Color.White : Theme.Ink;
                 pair.B.FlatAppearance.BorderColor = sel
-                    ? Color.FromArgb(230, 110, 0) : Theme.Border;
+                    ? Theme.Peer : Theme.Border;
             }
             _routeHint.Text = "推荐模式" + (rec == 1 ? "一" : "二") +
                 " · 当前模式" + (eff == 1 ? "一" : "二") +
@@ -922,7 +1141,7 @@ namespace LiveCallTranslate
             if (_thinkState == null) return;
             _thinkState.Text = _s.ThinkMode ? "思考模式：开" : "思考模式：关";
             _thinkState.ForeColor = _s.ThinkMode
-                ? Color.FromArgb(230, 110, 0) : Theme.Muted;
+                ? Theme.Peer : Theme.Muted;
         }
         void OnLangChanged()
         {
@@ -1280,7 +1499,8 @@ namespace LiveCallTranslate
     {
         readonly List<SubtitleEntry> _committed = new List<SubtitleEntry>();
         SubtitleEntry _live;               // 进行中条目（底部固定区）
-        readonly RichTextBox _box;         // 历史区：append-only（用户动作除外）
+        readonly RichTextBox _boxMine, _boxPeer; // 左右双大框历史区
+        RichTextBox BoxOf(bool mine) { return mine ? _boxMine : _boxPeer; }
         readonly Panel _livePanel;
         readonly Label _liveLabel;
         readonly AppSettings _s;
@@ -1303,13 +1523,13 @@ namespace LiveCallTranslate
         public int FontSizeForTest { get { return _fontSize; } }
         public int EntryCountForTest { get { return _committed.Count + (_live != null ? 1 : 0); } }
         public int HistoryRewriteCountForTest { get { return _historyRewrites; } }
-        public string HistoryTextForTest { get { return _box.Text; } }
+        public string HistoryTextForTest { get { return _boxMine.Text + _boxPeer.Text; } }
         public bool FrozenForTest { get { return _frozen; } }
         public int SearchMatchCountForTest { get { return _searchMatches; } }
         public string SubStatusForTest { get { return _subStatus.Text; } }
         public string TextForTest
         {
-            get { return _box.Text + (_live != null ? LiveText() : ""); }
+            get { return _boxMine.Text + _boxPeer.Text + (_live != null ? LiveText() : ""); }
         }
         static readonly Color[] TextColors =
         {
@@ -1338,20 +1558,20 @@ namespace LiveCallTranslate
             Opacity = Math.Max(55, Math.Min(100, _s.SubtitleOpacity)) / 100.0;
             DoubleBuffered = true;
             FormBorderStyle = FormBorderStyle.Sizable;
-            BackColor = Color.FromArgb(13, 26, 38);
-            Size = new Size(Math.Max(420, Math.Min(560, _s.SubtitleWidth)), Math.Max(260, Math.Min(360, _s.SubtitleHeight)));
-            MinimumSize = new Size(420, 240);
+            BackColor = Theme.Bg;
+            Size = new Size(920, 520);
+            MinimumSize = new Size(760, 420);
             StartPosition = FormStartPosition.Manual;
             var wa = Screen.PrimaryScreen != null
                 ? Screen.PrimaryScreen.WorkingArea : new Rectangle(0, 0, 1280, 800);
             Location = new Point(Math.Max(0, (wa.Width - Width) / 2),
                                  Math.Max(0, wa.Height - Height - 40));
 
-            var head = new Panel { Dock = DockStyle.Top, Height = 34, BackColor = Color.FromArgb(18, 36, 52) };
+            var head = new Panel { Dock = DockStyle.Top, Height = 34, BackColor = Theme.Panel };
             var title = new Label
             {
                 Text = "● 字幕（我=蓝 / 对方=橙）· 双击关闭",
-                ForeColor = Color.FromArgb(190, 210, 230), AutoSize = true,
+                ForeColor = Theme.Ink, AutoSize = true,
                 Font = new Font(Theme.FontName, 10.5f), Location = new Point(12, 10),
                 BackColor = Color.Transparent
             };
@@ -1363,7 +1583,7 @@ namespace LiveCallTranslate
             {
                 Name = "chkSubTopMost", Text = "置顶", AutoSize = true,
                 Checked = _s.SubtitleTopMost,
-                ForeColor = Color.FromArgb(190, 210, 230),
+                ForeColor = Theme.Ink,
                 BackColor = Color.Transparent,
                 Font = new Font(Theme.FontName, 10f)
             };
@@ -1389,7 +1609,7 @@ namespace LiveCallTranslate
             var tool1 = new FlowLayoutPanel
             {
                 Dock = DockStyle.Top, Height = 34, WrapContents = false,
-                BackColor = Color.FromArgb(18, 36, 52),
+                BackColor = Theme.Panel,
                 Padding = new Padding(8, 4, 4, 2)
             };
             _cmbMode = SubCombo("cmbSubMode", 78,
@@ -1447,7 +1667,7 @@ namespace LiveCallTranslate
             var tool2 = new FlowLayoutPanel
             {
                 Dock = DockStyle.Top, Height = 34, WrapContents = false,
-                BackColor = Color.FromArgb(18, 36, 52),
+                BackColor = Theme.Panel,
                 Padding = new Padding(8, 3, 4, 3)
             };
             _txtSearch = new TextBox
@@ -1488,8 +1708,8 @@ namespace LiveCallTranslate
             {
                 Name = "lblSubStatus", Dock = DockStyle.Top, Height = 20,
                 Text = "搜索框输入即高亮；冻结后新字幕暂存、解冻一次显示",
-                ForeColor = Color.FromArgb(140, 165, 190),
-                BackColor = Color.FromArgb(18, 36, 52),
+                ForeColor = Theme.Muted,
+                BackColor = Theme.Panel,
                 Font = new Font(Theme.FontName, 9f),
                 Padding = new Padding(12, 2, 0, 0)
             };
@@ -1497,7 +1717,7 @@ namespace LiveCallTranslate
             _livePanel = new Panel
             {
                 Dock = DockStyle.Bottom, Height = 72,
-                BackColor = Color.FromArgb(18, 36, 52), Padding = new Padding(12, 5, 12, 5)
+                BackColor = Theme.Panel, Padding = new Padding(12, 5, 12, 5)
             };
             _liveLabel = new Label
             {
@@ -1509,17 +1729,25 @@ namespace LiveCallTranslate
             _livePanel.Controls.Add(_liveLabel);
             _livePanel.DoubleClick += (o, e) => Close();
 
-            _box = new RichTextBox
+            var dual = new TableLayoutPanel
             {
-                Name = "subtitleBox", Dock = DockStyle.Fill, ReadOnly = true,
-                BackColor = Color.FromArgb(13, 26, 38), ForeColor = Color.White,
-                BorderStyle = BorderStyle.None, ScrollBars = RichTextBoxScrollBars.Vertical,
-                Font = new Font(Theme.FontName, _fontSize), HideSelection = true
+                Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1,
+                BackColor = Theme.Bg, Padding = new Padding(6, 4, 6, 4)
             };
-            // 用户上翻=不抢滚动；滚回向下=恢复跟随
-            _box.MouseWheel += (o, e) => { _stickBottom = e.Delta < 0; };
-            _box.DoubleClick += (o, e) => Close();
-            Controls.Add(_box);
+            dual.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            dual.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            dual.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            Panel mp, pp;
+            _boxMine = SubBox("subtitleBoxMine", "● 我", Theme.Mine, out mp);
+            _boxPeer = SubBox("subtitleBoxPeer", "● 对方", Theme.Peer, out pp);
+            dual.Controls.Add(mp, 0, 0);
+            dual.Controls.Add(pp, 1, 0);
+            foreach (var bx in new[] { _boxMine, _boxPeer })
+            {
+                bx.MouseWheel += (o, e) => { _stickBottom = e.Delta < 0; };
+                bx.DoubleClick += (o, e) => Close();
+            }
+            Controls.Add(dual);
             Controls.Add(_livePanel);
             Controls.Add(_subStatus);
             Controls.Add(tool2);
@@ -1553,6 +1781,33 @@ namespace LiveCallTranslate
                 } catch { }
             };
             _loading = false;
+        }
+        RichTextBox SubBox(string name, string head, Color accent,
+            out Panel panel)
+        {
+            panel = new Panel
+            {
+                Dock = DockStyle.Fill, Margin = new Padding(4, 2, 4, 2),
+                BackColor = Theme.Panel, BorderStyle = BorderStyle.FixedSingle,
+                Padding = new Padding(10, 6, 10, 8)
+            };
+            var title = new Label
+            {
+                Text = head, Dock = DockStyle.Top, Height = 28,
+                ForeColor = accent, BackColor = Color.Transparent,
+                Font = new Font(Theme.FontName, 14f, FontStyle.Bold)
+            };
+            var box = new RichTextBox
+            {
+                Name = name, Dock = DockStyle.Fill, ReadOnly = true,
+                BackColor = Theme.Panel, ForeColor = Theme.Ink,
+                BorderStyle = BorderStyle.None,
+                ScrollBars = RichTextBoxScrollBars.Vertical,
+                Font = new Font(Theme.FontName, _fontSize), HideSelection = true
+            };
+            panel.Controls.Add(box);
+            panel.Controls.Add(title);
+            return box;
         }
         static int LimitIndex(int v)
         {
@@ -1694,18 +1949,18 @@ namespace LiveCallTranslate
             }
             if (_live == null)
             {
-                _liveLabel.ForeColor = Color.FromArgb(140, 160, 185);
+                _liveLabel.ForeColor = Theme.Muted;
                 _liveLabel.Text = "…";
                 return;
             }
             if (!LiveVisibleBySource())
             {
-                _liveLabel.ForeColor = Color.FromArgb(140, 160, 185);
+                _liveLabel.ForeColor = Theme.Muted;
                 _liveLabel.Text = "（进行中字幕已按悬浮来源筛选隐藏）";
                 return;
             }
             _liveLabel.ForeColor = _live.Mine
-                ? Color.FromArgb(160, 215, 255) : TransColor;
+                ? Theme.Mine : TransColor;
             string txt = LiveText();
             if (_liveLabel.Text != txt) _liveLabel.Text = txt;
         }
@@ -1753,7 +2008,7 @@ namespace LiveCallTranslate
         void RenderHistory()
         {
             _historyRewrites++;
-            _box.Clear();
+            _boxMine.Clear(); _boxPeer.Clear();
             foreach (var en in VisibleEntries()) AppendEntry(en);
             ApplySearchHighlight();
             if (_stickBottom) ScrollBottom();
@@ -1762,22 +2017,25 @@ namespace LiveCallTranslate
         {
             _searchMatches = 0;
             if (_search.Length == 0) return;
-            string text = _box.Text;
-            int at = 0;
-            while (true)
+            foreach (var box in new[] { _boxMine, _boxPeer })
             {
-                int i = text.IndexOf(_search, at,
-                                     StringComparison.OrdinalIgnoreCase);
-                if (i < 0) break;
-                _box.SelectionStart = i;
-                _box.SelectionLength = _search.Length;
-                _box.SelectionBackColor = Color.FromArgb(255, 190, 40);
-                _box.SelectionColor = Color.Black;
-                _searchMatches++;
-                at = i + _search.Length;
+                string text = box.Text;
+                int at = 0;
+                while (true)
+                {
+                    int i = text.IndexOf(_search, at,
+                                         StringComparison.OrdinalIgnoreCase);
+                    if (i < 0) break;
+                    box.SelectionStart = i;
+                    box.SelectionLength = _search.Length;
+                    box.SelectionBackColor = Color.FromArgb(255, 190, 40);
+                    box.SelectionColor = Color.Black;
+                    _searchMatches++;
+                    at = i + _search.Length;
+                }
+                box.SelectionStart = box.TextLength;
+                box.SelectionLength = 0;
             }
-            _box.SelectionStart = _box.TextLength;
-            _box.SelectionLength = 0;
         }
         void SetFrozen(bool frozen)
         {
@@ -1824,7 +2082,7 @@ namespace LiveCallTranslate
             _committed.Clear();
             _live = null;
             _copyWatermark = 0;
-            _box.Clear();
+            _boxMine.Clear(); _boxPeer.Clear();
             RefreshLive();
             SetSubStatus("字幕已清空");
         }
@@ -1866,63 +2124,66 @@ namespace LiveCallTranslate
         }
         void ScrollBottom()
         {
-            try
+            foreach (var box in new[] { _boxMine, _boxPeer })
             {
-                _box.SelectionStart = _box.TextLength;
-                _box.SelectionLength = 0;
-                _box.ScrollToCaret();
+                try
+                {
+                    box.SelectionStart = box.TextLength;
+                    box.SelectionLength = 0;
+                    box.ScrollToCaret();
+                }
+                catch { }
             }
-            catch { }
         }
         void AppendEntry(SubtitleEntry en)
         {
-            Append(SubtitleText.Who(en, Langs.Name(_s.MyLang),
+            Append(BoxOf(en.Mine), SubtitleText.Who(en, Langs.Name(_s.MyLang),
                                     Langs.Name(_s.PeerLang)) + " ",
-                en.Mine ? Color.FromArgb(96, 190, 255) : Theme.Orange,
+                en.Mine ? Theme.Mine : Theme.Orange,
                 _fontSize - 2, true);
             int mode = _s.SubtitleDisplayMode;
             if (mode == 1)
             {
                 // 左右对照：原文｜译文同一行
                 if (en.Orig.Length > 0)
-                    Append(en.Orig, Color.FromArgb(159, 180, 204),
+                    Append(BoxOf(en.Mine), en.Orig, Theme.Muted,
                         Math.Max(10, _fontSize - 3), false);
                 if (en.Orig.Length > 0 && en.Trans.Length > 0)
-                    Append(" ｜ ", Color.FromArgb(120, 140, 165),
+                    Append(BoxOf(en.Mine), " ｜ ", Theme.Muted,
                         Math.Max(10, _fontSize - 3), false);
                 if (en.Trans.Length > 0)
-                    Append(en.Trans, TransColor, _fontSize, true);
-                Append("\n", TransColor, _fontSize, false);
+                    Append(BoxOf(en.Mine), en.Trans, TransColor, _fontSize, true);
+                Append(BoxOf(en.Mine), "\n", TransColor, _fontSize, false);
             }
             else if (mode == 2)
             {
-                Append(en.Orig + "\n", Color.FromArgb(200, 218, 238),
+                Append(BoxOf(en.Mine), en.Orig + "\n", Theme.Ink,
                     _fontSize, false);
             }
             else if (mode == 3)
             {
-                Append(en.Trans + "\n", TransColor, _fontSize, true);
+                Append(BoxOf(en.Mine), en.Trans + "\n", TransColor, _fontSize, true);
             }
             else
             {
                 if (en.Orig.Length > 0)
-                    Append(en.Orig + "\n", Color.FromArgb(159, 180, 204),
+                    Append(BoxOf(en.Mine), en.Orig + "\n", Theme.Muted,
                         Math.Max(10, _fontSize - 5), false);
-                else Append("\n", TransColor, _fontSize, false);
+                else Append(BoxOf(en.Mine), "\n", TransColor, _fontSize, false);
                 if (en.Trans.Length > 0)
-                    Append(en.Trans + "\n", TransColor, _fontSize, true);
+                    Append(BoxOf(en.Mine), en.Trans + "\n", TransColor, _fontSize, true);
             }
-            Append("\n", TransColor, 6, false);
+            Append(BoxOf(en.Mine), "\n", TransColor, 6, false);
         }
-        void Append(string text, Color color, int size, bool bold)
+        void Append(RichTextBox box, string text, Color color, int size, bool bold)
         {
-            _box.SelectionStart = _box.TextLength;
-            _box.SelectionLength = 0;
-            _box.SelectionBackColor = _box.BackColor;
-            _box.SelectionColor = color;
-            _box.SelectionFont = new Font(Theme.FontName, Math.Max(8, size),
+            box.SelectionStart = box.TextLength;
+            box.SelectionLength = 0;
+            box.SelectionBackColor = box.BackColor;
+            box.SelectionColor = color;
+            box.SelectionFont = new Font(Theme.FontName, Math.Max(8, size),
                 bold ? FontStyle.Bold : FontStyle.Regular);
-            _box.AppendText(text);
+            box.AppendText(text);
         }
     }
 
@@ -1966,7 +2227,7 @@ namespace LiveCallTranslate
             var hs = new Label
             {
                 Text = "首次选一次，日常不用打开", AutoSize = true,
-                ForeColor = Color.FromArgb(205, 230, 245),
+                ForeColor = Theme.HeaderText,
                 Font = new Font(Theme.FontName, 10f),
                 Location = new Point(72, 30), BackColor = Color.Transparent
             };
@@ -2354,7 +2615,7 @@ namespace LiveCallTranslate
             var hs = new Label
             {
                 Text = "自动检查 → 自动修复 → 复查结论，每步都看得见",
-                AutoSize = true, ForeColor = Color.FromArgb(205, 230, 245),
+                AutoSize = true, ForeColor = Theme.HeaderText,
                 Font = new Font(Theme.FontName, 10.5f),
                 Location = new Point(27, 47), BackColor = Color.Transparent
             };
@@ -2375,7 +2636,7 @@ namespace LiveCallTranslate
                 Dock = DockStyle.Fill, Multiline = true, ReadOnly = true,
                 ScrollBars = ScrollBars.Vertical,
                 Font = new Font(Theme.FontName, 10.5f),
-                BackColor = Color.White, ForeColor = Theme.Ink,
+                BackColor = Theme.Card, ForeColor = Theme.Ink,
                 BorderStyle = BorderStyle.FixedSingle
             };
             var bottom = new FlowLayoutPanel
@@ -2530,7 +2791,7 @@ namespace LiveCallTranslate
                 Dock = DockStyle.Fill, Multiline = true, ReadOnly = true,
                 ScrollBars = ScrollBars.Vertical, Text = report,
                 Font = new Font(Theme.FontName, 10.5f),
-                BackColor = Color.White, ForeColor = Theme.Ink
+                BackColor = Theme.Card, ForeColor = Theme.Ink
             };
             var bottom = new FlowLayoutPanel
             {
@@ -2585,7 +2846,7 @@ namespace LiveCallTranslate
                 Name = "alignReport", Dock = DockStyle.Fill, Multiline = true,
                 ReadOnly = true, ScrollBars = ScrollBars.Vertical,
                 Font = new Font(Theme.FontName, 10.5f),
-                BackColor = Color.White, ForeColor = Theme.Ink
+                BackColor = Theme.Card, ForeColor = Theme.Ink
             };
             var bottom = new FlowLayoutPanel
             {
