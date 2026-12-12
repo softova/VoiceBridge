@@ -686,7 +686,7 @@ namespace LiveCallTranslate
                         int mainButtons = 0;
                         foreach (Control c in AllControls(_form))
                             if (c is Button && c.Visible) mainButtons++;
-                        Report("可用性主界面按钮数受控", mainButtons <= 14,
+                        Report("可用性主界面按钮数受控", mainButtons <= 15, // v2.2.0 +历史钮，仍一排常用
                             "visibleButtons=" + mainButtons);
                         Report("可用性一键路径齐全",
                             Find("btnTranslate") != null &&
@@ -1059,6 +1059,99 @@ namespace LiveCallTranslate
                             pf.Show(); Application.DoEvents();
                             PaintShot(pf, "phrase.png");
                             pf.Close();
+                        }
+                        Next();
+                    }
+                    break;
+                case 39: // v2.2.0 历史/录音/统计/场景全点击
+                    {
+                        // 备份真实历史/设置，测后恢复，不动用户数据
+                        string histPath = HistoryStore.FilePath;
+                        string histBak = File.Exists(histPath)
+                            ? File.ReadAllText(histPath, Encoding.UTF8) : null;
+                        var s0 = SettingsStore.Load();
+                        try
+                        {
+                            HistoryStore.Save(new List<SessionRecord>
+                            {
+                                new SessionRecord
+                                {
+                                    Id = "uitest1", Title = "验收历史会话",
+                                    Start = "2026-12-12 20:00:00",
+                                    End = "2026-12-12 20:05:00",
+                                    Entries = new List<HistEntry>
+                                    {
+                                        new HistEntry { Mine = true,
+                                            Orig = "历史验收句明天见",
+                                            Trans = "History acceptance",
+                                            Time = "2026-12-12 20:01:00" }
+                                    }
+                                }
+                            });
+                            Report("点击历史", Click("btnHistory"), "");
+                            Application.DoEvents();
+                            var hf = (HistoryForm)FindForm<HistoryForm>();
+                            Report("历史窗出现", hf != null, "");
+                            if (hf != null)
+                            {
+                                Report("历史列表有种子会话",
+                                    hf.SessionCountForTest == 1 &&
+                                    hf.DetailForTest.Contains("历史验收句"),
+                                    hf.StatusForTest);
+                                ((TextBox)Find("txtHistSearch")).Text = "明天";
+                                Click("btnHistSearch"); Application.DoEvents();
+                                Report("历史搜索命中",
+                                    hf.SessionCountForTest == 1, "");
+                                ((TextBox)Find("txtHistSearch")).Text = "不存在XYZ";
+                                Click("btnHistSearch"); Application.DoEvents();
+                                Report("历史搜索无命中",
+                                    hf.SessionCountForTest == 0, "");
+                                ((TextBox)Find("txtHistSearch")).Text = "";
+                                Click("btnHistSearch"); Application.DoEvents();
+                                string exp = Path.Combine(_shotDir,
+                                    "history-export.txt");
+                                Report("历史导出文件",
+                                    hf.ExportSelectedTo(exp) &&
+                                    File.ReadAllText(exp, Encoding.UTF8)
+                                        .Contains("History acceptance"), exp);
+                                // 隐私开关默认关→开→关，落盘断言
+                                bool h0 = SettingsStore.Load().HistoryOn;
+                                Click("chkHistoryOn"); Application.DoEvents();
+                                Report("历史开关落盘",
+                                    SettingsStore.Load().HistoryOn == !h0, "");
+                                Click("chkHistoryOn"); Application.DoEvents();
+                                var cmbRec = (ComboBox)Find("cmbRecordMode");
+                                cmbRec.SelectedIndex = 3; Application.DoEvents();
+                                Report("录音双路落盘",
+                                    SettingsStore.Load().RecordMode == 3, "");
+                                cmbRec.SelectedIndex = 0; Application.DoEvents();
+                                Report("统计显示", Find("lblStats") != null &&
+                                    ((Label)Find("lblStats")).Text.Contains("累计"),
+                                    ((Label)Find("lblStats")).Text);
+                                Click("btnScene网课"); Application.DoEvents();
+                                var s1 = SettingsStore.Load();
+                                Report("场景网课一键切换",
+                                    s1.SceneName == "网课" && !s1.MyVoiceOn &&
+                                    s1.PeerLang == "auto" &&
+                                    s1.SubtitleFontSize == 20,
+                                    s1.SceneName + " peer=" + s1.PeerLang);
+                                Click("btnHistDelete"); Application.DoEvents();
+                                Report("历史删除选中",
+                                    hf.SessionCountForTest == 0,
+                                    hf.StatusForTest);
+                                Report("录音按钮齐全",
+                                    Find("btnRecPlay") != null &&
+                                    Find("btnRecDelete") != null &&
+                                    Find("btnRecFolder") != null, "");
+                            }
+                            Click("btnHistClose"); Application.DoEvents();
+                        }
+                        finally
+                        {
+                            if (histBak == null)
+                            { try { File.Delete(histPath); } catch { } }
+                            else File.WriteAllText(histPath, histBak, Encoding.UTF8);
+                            SettingsStore.Save(s0);
                         }
                         Next();
                     }
