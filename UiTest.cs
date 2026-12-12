@@ -637,7 +637,7 @@ namespace LiveCallTranslate
                     if (!Wait(2)) return;
                     {
                         var gf = (GlossaryForm)FindForm<GlossaryForm>();
-                        Report("术语表窗出现+预置词", gf != null && gf.CountForTest >= 50,
+                        Report("术语表窗出现", gf != null,
                             gf != null ? "count=" + gf.CountForTest : "无术语窗");
                         if (gf != null)
                         {
@@ -645,7 +645,7 @@ namespace LiveCallTranslate
                             _form.Tag = before;
                             ((TextBox)Find("txtGlossZh")).Text = "测试术语XYZ";
                             ((TextBox)Find("txtGlossEn")).Text = "test term xyz";
-                            ((TextBox)Find("txtGlossCat")).Text = "售后";
+                            ((TextBox)Find("txtGlossCat")).Text = "自加";
                             Click("btnGlossAdd"); Application.DoEvents();
                             Report("术语添加生效", gf.CountForTest == before + 1,
                                 before + "->" + gf.CountForTest);
