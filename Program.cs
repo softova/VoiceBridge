@@ -1,4 +1,4 @@
-// 声桥同传 VoiceBridge v2.0.0（原通话同传 LiveCallTranslate 更名；全部自有代码）
+// 声桥同传 VoiceBridge v2.1.0（原通话同传 LiveCallTranslate 更名；全部自有代码）
 // 同声传译通话软件：Teams / WhatsApp / Telegram（软件版与网页版）。
 // 正常模式：软件内直通（麦→虚拟麦，对方进程抓声→耳机）
 // 翻译模式：Gemini Live 双会话（A 中→英→虚拟麦，B 对方→中文字幕+语音→耳机）
@@ -17,14 +17,14 @@ using System.Reflection;
 [assembly: AssemblyTitle("声桥同传 VoiceBridge")]
 [assembly: AssemblyProduct("VoiceBridge")]
 [assembly: AssemblyDescription("Simultaneous interpretation for Teams/WhatsApp/Telegram calls")]
-[assembly: AssemblyVersion("2.0.1.0")]
-[assembly: AssemblyFileVersion("2.0.1.0")]
+[assembly: AssemblyVersion("2.1.0.0")]
+[assembly: AssemblyFileVersion("2.1.0.0")]
 
 namespace LiveCallTranslate
 {
     static class Program
     {
-        public const string Version = "2.0.1";
+        public const string Version = "2.1.0";
         public const string AppName = "声桥同传";
         public const string UpdateUrl = "https://github.com/softova/VoiceBridge/releases";
 
@@ -117,21 +117,26 @@ namespace LiveCallTranslate
                         "⚠ 耳机/扬声器：未检测到可用输出\r\n" +
                         "⚠ 谷歌 API Key：未填写（设置里填入，本机加密保存）\r\n" +
                         "→ 通话软件麦克风选 CABLE Output，扬声器按路线模式选\r\n";
+                    var paintSub = new SubtitleForm();
+                    paintSub.AddFragment(true, "你好，明天上午十点见。", "Hello, see you tomorrow at ten.");
+                    paintSub.AddFragment(false, "Perfect, I will bring the documents.", "太好了，我会带上文件。");
+                    paintSub.CommitLiveForTest();
                     Form[] forms = new Form[]
                     {
                         new MainForm(),
                         new SettingsForm(settings),
-                        new SubtitleForm(),
+                        paintSub,
                         repair,
                         new SelfTestForm(sampleReport),
                         new AlignForm(settings, null),
                         new GlossaryForm(settings),
+                        new PhraseForm(settings, null, null),
                         new FailurePromptForm("翻译模式启动失败",
                             "未填谷歌 API Key，请在设置里填入（本机加密保存）。填好后回到主界面点「翻译模式」即可开始同传。",
                             true),
                     };
                     string[] names = new string[]
-                        { "main", "settings", "subtitle", "repair", "selftest", "align", "glossary", "failure" };
+                        { "main", "settings", "subtitle", "repair", "selftest", "align", "glossary", "phrase", "failure" };
                     for (int i = 0; i < forms.Length; i++)
                     {
                         var f = forms[i];
@@ -199,6 +204,8 @@ namespace LiveCallTranslate
                 return Voicemeeter.RunSelfTest();
             if (args.Length > 0 && args[0] == "--test-glossary")
                 return GlossaryStore.RunSelfTest();
+            if (args.Length > 0 && args[0] == "--test-features")
+                return FeaturesSelfTest.Run();
             if (args.Length > 0 && args[0] == "--test-mix-logic")
                 return Acceptance.TestMixLogic();
             if (args.Length > 0 && args[0] == "--test-glossary-setup")
@@ -859,6 +866,13 @@ namespace LiveCallTranslate
         DateTime _micActiveUntilUtc = DateTime.MinValue;
         DateTime _earPlayingUntilUtc = DateTime.MinValue; // B路中文播报预计结束
         public long EchoGatedFrames;
+        // v2.1.0 打字播报/话术板播报状态
+        bool _speakBusy;
+        int _speakGen;
+        RenderStream _speakStream;
+        bool _speakStandalone;
+        Action<string, string, string> _speakDone;
+        public bool SpeakBusyForTest { get { return _speakBusy; } }
         readonly object _lock = new object();
 
         public Controller(AppSettings s) { _s = s; }
@@ -1006,8 +1020,10 @@ namespace LiveCallTranslate
                 {
                     _liveA.SystemInstruction =
                         GlossaryStore.BuildInstruction(_glossary, true);
-                    _liveB.SystemInstruction =
-                        GlossaryStore.BuildInstruction(_glossary, false);
+                    // 双向互译关=仅我→对方用术语，对方路不注入
+                    if (_s.GlossaryBidirectional)
+                        _liveB.SystemInstruction =
+                            GlossaryStore.BuildInstruction(_glossary, false);
                 }
                 WireLive(_liveA, true);
                 WireLive(_liveB, false);
@@ -1089,7 +1105,7 @@ namespace LiveCallTranslate
                 if (isA) _myTrans = TrimLine(_myTrans + t);
                 else _peerTrans = TrimLine(_peerTrans + t);
                 string shown = ZhConv.ToSimplified(t);
-                if (_glossary != null)
+                if (_glossary != null && (isA || _s.GlossaryBidirectional))
                     shown = GlossaryStore.ApplyPostProcess(shown, _glossary, isA);
                 var h = Subtitle; if (h != null) h(isA, "", shown);
             };
@@ -1287,6 +1303,10 @@ namespace LiveCallTranslate
 
         void StopAllLocked()
         {
+            _speakGen++; _speakBusy = false;
+            if (_speakStandalone && _speakStream != null)
+                try { _speakStream.Dispose(); } catch { }
+            _speakStream = null; _speakStandalone = false;
             if (_watchdog != null) { _watchdog.Dispose(); _watchdog = null; }
             foreach (var d in new IDisposable[] { _mic, _peer, _web, _cable, _ear, _liveA, _liveB })
             {
@@ -1366,6 +1386,155 @@ namespace LiveCallTranslate
                 _web.Start();
             }
             catch { _web = null; WebSource = "串音抓取失败"; }
+        }
+
+        // v2.1.0 打字播报/话术板：翻译后合成，播给对方走虚拟麦（_cable），
+        // 本机试听进耳机（未运行时临时建耳机流）。返回 ""=已开始，
+        // 否则明确提示不假报。done(status, orig, translated) 阶段回调：
+        // 翻译中/合成中/播报中/播报完成/试听完成/已取消/失败原因。
+        public string SpeakText(string text, string translatedOverride,
+                                bool preview,
+                                Action<string, string, string> done)
+        {
+            lock (_lock)
+            {
+                string err = SpeakLogic.Validate(text,
+                    SettingsStore.HasApiKey(_s),
+                    CurrentMode != Mode.Off, preview, _speakBusy);
+                if (err.Length > 0) return err;
+                if (!preview && _cable == null)
+                    return "虚拟麦通道未就绪：先点「翻译模式」或「正常模式」";
+                _speakBusy = true;
+                int gen = ++_speakGen;
+                _speakDone = done;
+                string orig = text.Trim();
+                string over = (translatedOverride ?? "").Trim();
+                string key = SettingsStore.GetApiKey(_s);
+                bool vertex = _s.KeyType == "Vertex";
+                string peerName = Langs.Name(_s.PeerLang == "auto" ? "en" : _s.PeerLang);
+                string myName = Langs.Name(_s.MyLang);
+                var gloss = _s.GlossaryOn ? GlossaryStore.Load() : null;
+                string instruction = gloss != null && gloss.Count > 0
+                    ? GlossaryStore.BuildInstruction(gloss, true) : "";
+                System.Threading.ThreadPool.QueueUserWorkItem(_ =>
+                    SpeakWorker(gen, orig, over, preview, key, vertex,
+                                peerName, myName, instruction));
+                return "";
+            }
+        }
+
+        void SpeakWorker(int gen, string orig, string over, bool preview,
+                         string key, bool vertex, string peerName,
+                         string myName, string instruction)
+        {
+            Action<string, string, string> done;
+            lock (_lock) done = _speakDone;
+            var r = AssistantClient.TranslateSpeak(key, vertex, orig, over,
+                peerName, myName, instruction, stage =>
+                {
+                    if (done != null && gen == _speakGen)
+                        done(stage, orig, "");
+                });
+            RenderStream stream = null;
+            bool standalone = false;
+            lock (_lock)
+            {
+                if (gen != _speakGen) return; // 已被停止/新播报取代
+                if (!string.IsNullOrEmpty(r.Error) || r.Audio48k == null)
+                {
+                    _speakBusy = false;
+                    if (done != null)
+                        done("播报失败：" + r.Error, orig, "");
+                    return;
+                }
+                if (preview)
+                {
+                    stream = _ear;
+                    if (stream == null)
+                    {
+                        string earId = EarId();
+                        if (earId == null)
+                        {
+                            _speakBusy = false;
+                            if (done != null)
+                                done("试听失败：未找到耳机/扬声器", orig, "");
+                            return;
+                        }
+                        stream = RenderStream.ForEndpoint(earId);
+                        stream.Gain = EarGain(_s);
+                        stream.Start();
+                        standalone = true;
+                    }
+                }
+                else stream = _cable;
+                if (stream == null)
+                {
+                    _speakBusy = false;
+                    if (done != null)
+                        done("播报失败：通道已停止", orig, "");
+                    return;
+                }
+                _speakStream = stream;
+                _speakStandalone = standalone;
+            }
+            if (done != null) done(preview ? "试听中…" : "播报中…", orig, "");
+            float[] audio = AudioUtil.NormalizeLoudness(r.Audio48k, 0.89);
+            // 环形缓冲约 2 秒：分片喂入等队列消化，长句不丢头
+            int offset = 0;
+            while (offset < audio.Length)
+            {
+                if (gen != _speakGen) return;
+                if (stream.QueuedMs < 600)
+                {
+                    int n = Math.Min(9600, audio.Length - offset);
+                    var chunk = new float[n];
+                    Array.Copy(audio, offset, chunk, 0, n);
+                    stream.Write(chunk);
+                    offset += n;
+                }
+                else Thread.Sleep(50);
+            }
+            DateTime deadline = DateTime.UtcNow.AddSeconds(
+                audio.Length / 48000.0 + 8);
+            while (stream.QueuedMs > 60 && DateTime.UtcNow < deadline)
+            {
+                if (gen != _speakGen) return;
+                Thread.Sleep(80);
+            }
+            lock (_lock)
+            {
+                if (gen != _speakGen) return;
+                _speakBusy = false;
+                if (_speakStream == stream)
+                { _speakStream = null; _speakStandalone = false; }
+            }
+            if (standalone) { try { stream.Dispose(); } catch { } }
+            if (done != null)
+                done((preview ? "试听完成：" : "播报完成：") +
+                     ZhConv.ToSimplified(r.Text),
+                     orig, ZhConv.ToSimplified(r.Text));
+        }
+
+        // 停止播报：取消未播部分并清目标队列（已排队同路声音一并停）
+        public void StopSpeak()
+        {
+            Action<string, string, string> done = null;
+            lock (_lock)
+            {
+                if (!_speakBusy) return;
+                _speakGen++;
+                _speakBusy = false;
+                done = _speakDone;
+                if (_speakStream != null)
+                {
+                    try { _speakStream.ClearQueue(); } catch { }
+                    if (_speakStandalone)
+                        try { _speakStream.Dispose(); } catch { }
+                    _speakStream = null;
+                    _speakStandalone = false;
+                }
+            }
+            if (done != null) done("已取消播报", "", "");
         }
 
         public void Dispose() { lock (_lock) StopAllLocked(); }

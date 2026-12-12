@@ -27,11 +27,21 @@ namespace LiveCallTranslate
         public int RouteMode = 0; // 0自动推荐 1有Voicemeeter 2无Voicemeeter
         public bool AutoCheckUpdate = true;
         public bool GlossaryOn = true; // 术语表注入+字幕后处理
+        public bool GlossaryBidirectional = true; // true=双向互译 false=仅我→对方
         public string MyLang = "zh";
         public string PeerLang = "en"; // auto=自动检测
         public int SubtitleFontSize = 18;
         public int SubtitleWidth = 560;
         public int SubtitleHeight = 360;
+        // v2.1.0 字幕展示（全部落盘）
+        public int SubtitleDisplayMode = 0; // 0上下双语 1左右对照 2仅原文 3仅译文
+        public int SubtitleColor = 0; // 0白 1黄 2青 3绿 4橙 5粉
+        public int SubtitleLineLimit = 0; // 0不限，其余为显示条数上限
+        public int SubtitleMerge = 1; // 0不合并 1轻度 2标准（短句合并）
+        public int SubtitleSpeakerFilter = 0; // 历史筛选 0全部 1我 2对方
+        public int SubtitleSourceFilter = 0; // 悬浮来源 0双方 1只看对方 2只看自己
+        public bool SubtitleTopMost = true;
+        public int SubtitleOpacity = 100; // 55..100
     }
 
     public static class SettingsStore

@@ -467,7 +467,7 @@ namespace LiveCallTranslate
                                 "entries=" + sub.EntryCountForTest);
                         }
                     }
-                    Click("btnSubtitle");
+                    if (!_subtitleWasOpen) Click("btnSubtitle");
                     Next();
                     break;
                 case 20:
@@ -679,7 +679,361 @@ namespace LiveCallTranslate
                     }
                     Next();
                     break;
-                case 33: // 离屏实绘三窗 + 存图 + 非空白断言
+                case 33: // v2.1.0 打字播报（未运行/无Key明确提示不假报）
+                    {
+                        // 可用性：主界面只留常用操作，按钮数受控；同传/修复/
+                        // 话术/字幕/设置都是一键路径，高级选项在设置/字幕窗内
+                        int mainButtons = 0;
+                        foreach (Control c in AllControls(_form))
+                            if (c is Button && c.Visible) mainButtons++;
+                        Report("可用性主界面按钮数受控", mainButtons <= 14,
+                            "visibleButtons=" + mainButtons);
+                        Report("可用性一键路径齐全",
+                            Find("btnTranslate") != null &&
+                            Find("btnFix") != null &&
+                            Find("btnPhrase") != null &&
+                            Find("btnSubtitle") != null &&
+                            Find("btnSettings") != null &&
+                            _form.AlignLineForTest.Contains("设备对齐"),
+                            "同传/修复/话术/字幕/设置均主界面一键，对齐结论常驻");
+                        var txt = Find("txtTyped") as TextBox;
+                        Report("打字播报输入框存在", txt != null &&
+                            Find("btnTypedSend") != null &&
+                            Find("btnTypedStop") != null, "");
+                        if (txt != null)
+                        {
+                            txt.Text = "你好，这是打字播报验收。";
+                            Click("btnTypedSend"); Application.DoEvents();
+                            Report("打字播报未运行明确提示",
+                                _form.TypedStatusForTest.Contains("未运行") ||
+                                _form.TypedStatusForTest.Contains("API Key"),
+                                _form.TypedStatusForTest + " mode=" +
+                                _form.CtlForTest.CurrentMode);
+                            txt.Text = "再来一句验收。";
+                            txt.Focus(); Application.DoEvents();
+                            PostMessage(txt.Handle, WM_KEYDOWN,
+                                (IntPtr)0x0D, IntPtr.Zero);
+                            Application.DoEvents();
+                            Report("打字播报Enter发送",
+                                _form.TypedStatusForTest.Contains("未运行") ||
+                                _form.TypedStatusForTest.Contains("API Key"),
+                                _form.TypedStatusForTest);
+                            Click("btnTypedStop"); Application.DoEvents();
+                            Report("停止播报按钮", _form.TypedStatusForTest
+                                .Contains("已停止播报"), _form.TypedStatusForTest);
+                            txt.Clear();
+                        }
+                        Next();
+                    }
+                    break;
+                case 34: // v2.1.0 话术板基础全点击
+                    {
+                        Report("点击话术板", Click("btnPhrase"), "");
+                        Application.DoEvents();
+                        var pf = (PhraseForm)FindForm<PhraseForm>();
+                        Report("话术板窗出现", pf != null,
+                            (pf != null ? "count=" + pf.CountForTest : "无话术窗") +
+                            " mode=" + _form.CtlForTest.CurrentMode);
+                        if (pf != null)
+                        {
+                            int before = pf.CountForTest;
+                            ((TextBox)Find("txtPhraseCat")).Text = "验收分类XYZ";
+                            ((TextBox)Find("txtPhraseText")).Text = "验收话术XYZ";
+                            ((TextBox)Find("txtPhraseTrans")).Text = "Test phrase xyz";
+                            Click("btnPhraseAdd"); Application.DoEvents();
+                            Report("话术添加生效", pf.CountForTest == before + 1,
+                                before + "->" + pf.CountForTest);
+                            var search = (TextBox)Find("txtPhraseSearch");
+                            search.Text = "验收话术XYZ"; Application.DoEvents();
+                            var box = (ListBox)Find("phraseList");
+                            Report("话术搜索筛选", box.Items.Count == 1,
+                                "shown=" + box.Items.Count);
+                            search.Clear(); Application.DoEvents();
+                            var catFilter = (ComboBox)Find("cmbPhraseCat");
+                            for (int i = 0; i < catFilter.Items.Count; i++)
+                                if (catFilter.Items[i].ToString() == "验收分类XYZ")
+                                    catFilter.SelectedIndex = i;
+                            Application.DoEvents();
+                            Report("话术分类筛选", box.Items.Count == 1 &&
+                                box.Items[0].ToString().Contains("验收话术XYZ"),
+                                "shown=" + box.Items.Count);
+                            catFilter.SelectedIndex = 0; Application.DoEvents();
+                            for (int i = 0; i < box.Items.Count; i++)
+                                if (box.Items[i].ToString().Contains("验收话术XYZ"))
+                                    box.SelectedIndex = i;
+                            Application.DoEvents();
+                            Click("btnPhraseFav"); Application.DoEvents();
+                            var entry = box.SelectedItem as PhraseEntry;
+                            Report("话术收藏切换", entry != null && entry.Fav,
+                                pf.StatusForTest);
+                            catFilter.SelectedIndex = 1; Application.DoEvents();
+                            bool favShown = false;
+                            foreach (object o in box.Items)
+                                if (o.ToString().Contains("验收话术XYZ")) favShown = true;
+                            Report("话术收藏筛选", favShown, "shown=" + box.Items.Count);
+                            catFilter.SelectedIndex = 0; Application.DoEvents();
+                            for (int i = 0; i < box.Items.Count; i++)
+                                if (box.Items[i].ToString().Contains("验收话术XYZ"))
+                                    box.SelectedIndex = i;
+                            Application.DoEvents();
+                            Click("btnPhraseFav"); Application.DoEvents();
+                            // 编辑改名
+                            ((TextBox)Find("txtPhraseText")).Text = "验收话术XYZ改";
+                            Click("btnPhraseAdd"); Application.DoEvents();
+                            bool renamed = false;
+                            foreach (object o in box.Items)
+                                if (o.ToString().Contains("验收话术XYZ改")) renamed = true;
+                            Report("话术编辑生效", renamed &&
+                                pf.CountForTest == before + 1,
+                                "count=" + pf.CountForTest);
+                            for (int i = 0; i < box.Items.Count; i++)
+                                if (box.Items[i].ToString().Contains("验收话术XYZ改"))
+                                    box.SelectedIndex = i;
+                            Application.DoEvents();
+                            Click("btnPhraseSpeak"); Application.DoEvents();
+                            Report("话术播给对方未运行提示",
+                                pf.StatusForTest.Contains("未运行") ||
+                                pf.StatusForTest.Contains("API Key"),
+                                pf.StatusForTest + " mode=" +
+                                _form.CtlForTest.CurrentMode);
+                            if (!SettingsStore.HasApiKey(SettingsStore.Load()))
+                            {
+                                Click("btnPhrasePreview"); Application.DoEvents();
+                                Report("话术本机试听无Key提示",
+                                    pf.StatusForTest.Contains("API Key"),
+                                    pf.StatusForTest);
+                            }
+                            else
+                                Report("话术本机试听按钮存在",
+                                    Find("btnPhrasePreview") != null,
+                                    "有Key时不真播，避免验收出声");
+                            Report("话术导入导出按钮存在",
+                                Find("btnPhraseImport") != null &&
+                                Find("btnPhraseExport") != null, "");
+                            Click("btnPhraseDelete"); Application.DoEvents();
+                            Report("话术删除生效", pf.CountForTest == before,
+                                "count=" + pf.CountForTest);
+                        }
+                        Click("btnPhraseClose");
+                        Next();
+                    }
+                    break;
+                case 35: // v2.1.0 字幕展示全套（一）
+                    {
+                        if (!_form.SubtitleOpenForTest)
+                        { Click("btnSubtitle"); Application.DoEvents(); }
+                        var sub = (SubtitleForm)FindForm<SubtitleForm>();
+                        Report("字幕窗打开做展示验收", sub != null, "");
+                        if (sub != null)
+                        {
+                            sub.AddFragment(true, "你好验收句。", "Hello acceptance.");
+                            sub.CommitLiveForTest();
+                            sub.AddFragment(false, "Sounds acceptance.", "听起来不错验收。");
+                            sub.CommitLiveForTest();
+                            Application.DoEvents();
+                            var cmbMode = (ComboBox)Find("cmbSubMode");
+                            cmbMode.SelectedIndex = 2; Application.DoEvents();
+                            Report("字幕仅原文模式",
+                                sub.HistoryTextForTest.Contains("你好验收句") &&
+                                !sub.HistoryTextForTest.Contains("Hello acceptance") &&
+                                SettingsStore.Load().SubtitleDisplayMode == 2, "");
+                            cmbMode.SelectedIndex = 3; Application.DoEvents();
+                            Report("字幕仅译文模式",
+                                sub.HistoryTextForTest.Contains("Hello acceptance") &&
+                                !sub.HistoryTextForTest.Contains("你好验收句"), "");
+                            cmbMode.SelectedIndex = 1; Application.DoEvents();
+                            Report("字幕左右对照模式",
+                                sub.HistoryTextForTest.Contains("｜") &&
+                                sub.HistoryTextForTest.Contains("Hello acceptance"), "");
+                            cmbMode.SelectedIndex = 0; Application.DoEvents();
+                            Report("字幕上下双语模式",
+                                sub.HistoryTextForTest.Contains("你好验收句") &&
+                                sub.HistoryTextForTest.Contains("Hello acceptance"), "");
+                            var cmbSpeaker = (ComboBox)Find("cmbSubSpeaker");
+                            cmbSpeaker.SelectedIndex = 1; Application.DoEvents();
+                            Report("字幕说话人筛选只看我",
+                                sub.HistoryTextForTest.Contains("你好验收句") &&
+                                !sub.HistoryTextForTest.Contains("Sounds acceptance"), "");
+                            cmbSpeaker.SelectedIndex = 2; Application.DoEvents();
+                            Report("字幕说话人筛选只看对方",
+                                !sub.HistoryTextForTest.Contains("你好验收句") &&
+                                sub.HistoryTextForTest.Contains("Sounds acceptance"), "");
+                            cmbSpeaker.SelectedIndex = 0; Application.DoEvents();
+                            var cmbColor = (ComboBox)Find("cmbSubColor");
+                            cmbColor.SelectedIndex = 1; Application.DoEvents();
+                            Report("字幕字色切换落盘",
+                                SettingsStore.Load().SubtitleColor == 1, "");
+                            cmbColor.SelectedIndex = 0; Application.DoEvents();
+                            var cmbLimit = (ComboBox)Find("cmbSubLimit");
+                            cmbLimit.SelectedIndex = 1; Application.DoEvents();
+                            Report("字幕显示行数落盘",
+                                SettingsStore.Load().SubtitleLineLimit == 20, "");
+                            cmbLimit.SelectedIndex = 0; Application.DoEvents();
+                            var cmbMerge = (ComboBox)Find("cmbSubMerge");
+                            cmbMerge.SelectedIndex = 0; Application.DoEvents();
+                            bool merge0 = SettingsStore.Load().SubtitleMerge == 0;
+                            cmbMerge.SelectedIndex = 2; Application.DoEvents();
+                            bool merge2 = SettingsStore.Load().SubtitleMerge == 2;
+                            cmbMerge.SelectedIndex = 1; Application.DoEvents();
+                            Report("字幕短句合并档位落盘", merge0 && merge2 &&
+                                SettingsStore.Load().SubtitleMerge == 1, "");
+                            // 悬浮来源筛选：进行中是我方时只看对方应隐藏
+                            sub.AddFragment(true, "进行中验收句。", "Live acceptance.");
+                            Application.DoEvents();
+                            var cmbSource = (ComboBox)Find("cmbSubSource");
+                            cmbSource.SelectedIndex = 1; Application.DoEvents();
+                            var live = Find("subtitleLive") as Label;
+                            Report("悬浮来源只看对方隐藏我方",
+                                live != null && live.Text.Contains("隐藏") &&
+                                SettingsStore.Load().SubtitleSourceFilter == 1,
+                                live != null ? live.Text : "?");
+                            cmbSource.SelectedIndex = 2; Application.DoEvents();
+                            Report("悬浮来源只看自己显示我方",
+                                live != null && live.Text.Contains("进行中验收句"),
+                                live != null ? live.Text : "?");
+                            cmbSource.SelectedIndex = 0; Application.DoEvents();
+                            sub.CommitLiveForTest(); Application.DoEvents();
+                            bool topBefore = sub.TopMost;
+                            Click("chkSubTopMost"); Application.DoEvents();
+                            Report("悬浮字幕置顶切换", sub.TopMost == !topBefore &&
+                                SettingsStore.Load().SubtitleTopMost == !topBefore,
+                                "topMost=" + sub.TopMost);
+                            Click("chkSubTopMost"); Application.DoEvents();
+                            var cmbOpacity = (ComboBox)Find("cmbSubOpacity");
+                            cmbOpacity.SelectedIndex = 2; Application.DoEvents();
+                            Report("悬浮字幕不透明度",
+                                Math.Abs(sub.Opacity - 0.70) < 0.02 &&
+                                SettingsStore.Load().SubtitleOpacity == 70,
+                                "opacity=" + sub.Opacity);
+                            cmbOpacity.SelectedIndex = 0; Application.DoEvents();
+                        }
+                        Next();
+                    }
+                    break;
+                case 36: // v2.1.0 字幕展示全套（二）搜索/复制/冻结/导出/清空
+                    {
+                        var sub = (SubtitleForm)FindForm<SubtitleForm>();
+                        if (sub != null)
+                        {
+                            var search = (TextBox)Find("txtSubSearch");
+                            search.Text = "Hello acceptance"; Application.DoEvents();
+                            Report("字幕搜索高亮命中",
+                                sub.SearchMatchCountForTest >= 1 &&
+                                sub.SubStatusForTest.Contains("命中"),
+                                sub.SubStatusForTest);
+                            search.Clear(); Application.DoEvents();
+                            Report("字幕搜索清除", sub.SearchMatchCountForTest == 0, "");
+                            Click("btnSubCopyAll"); Application.DoEvents();
+                            string clip = "";
+                            try { clip = Clipboard.GetText(); } catch { }
+                            Report("字幕复制全部", clip.Contains("Hello acceptance") &&
+                                sub.SubStatusForTest.Contains("复制全部"),
+                                sub.SubStatusForTest);
+                            Click("btnSubCopyNew"); Application.DoEvents();
+                            Report("字幕复制新增无新增提示",
+                                sub.SubStatusForTest.Contains("没有新增"),
+                                sub.SubStatusForTest);
+                            sub.AddFragment(true, "新增验收句。", "New acceptance sentence.");
+                            sub.CommitLiveForTest(); Application.DoEvents();
+                            Click("btnSubCopyNew"); Application.DoEvents();
+                            try { clip = Clipboard.GetText(); } catch { }
+                            Report("字幕复制新增只含新增",
+                                clip.Contains("New acceptance sentence") &&
+                                !clip.Contains("Hello acceptance"),
+                                sub.SubStatusForTest);
+                            Click("btnSubFreeze"); Application.DoEvents();
+                            string frozenHist = sub.HistoryTextForTest;
+                            sub.AddFragment(false, "Frozen acceptance.", "冻结验收句。");
+                            sub.CommitLiveForTest(); Application.DoEvents();
+                            Report("字幕冻结暂存不刷新", sub.FrozenForTest &&
+                                sub.HistoryTextForTest == frozenHist, "");
+                            Click("btnSubFreeze"); Application.DoEvents();
+                            Report("字幕解冻一次显示", !sub.FrozenForTest &&
+                                sub.HistoryTextForTest.Contains("冻结验收句"), "");
+                            var cmbExport = (ComboBox)Find("cmbSubExport");
+                            bool exportOk = true; string detail = "";
+                            string[] exts = { "txt", "srt", "json" };
+                            for (int i = 0; i < 3; i++)
+                            {
+                                cmbExport.SelectedIndex = i; Application.DoEvents();
+                                string path = Path.Combine(_shotDir,
+                                    "subtitle-export." + exts[i]);
+                                bool okFile = sub.ExportTo(path, i) &&
+                                    File.Exists(path) &&
+                                    File.ReadAllText(path, Encoding.UTF8)
+                                        .Contains("Hello acceptance");
+                                if (i == 1)
+                                    okFile = okFile && File.ReadAllText(path,
+                                        Encoding.UTF8).Contains("-->");
+                                exportOk = exportOk && okFile;
+                                detail += exts[i] + "=" + okFile + " ";
+                            }
+                            Report("字幕导出TXT/SRT/JSON", exportOk &&
+                                Find("btnSubExport") != null, detail);
+                            Click("btnSubClear"); Application.DoEvents();
+                            Report("字幕清空", sub.EntryCountForTest == 0 &&
+                                sub.HistoryTextForTest.Trim().Length == 0,
+                                sub.SubStatusForTest);
+                        }
+                        else Report("字幕展示二段有字幕窗", false, "无字幕窗");
+                        Click("btnSubtitle"); Application.DoEvents();
+                        Next();
+                    }
+                    break;
+                case 37: // v2.1.0 术语表补：双向开关/导入模式/批量删除
+                    {
+                        Report("点击术语表(补)", Click("btnGlossary"), "");
+                        Application.DoEvents();
+                        var gf = (GlossaryForm)FindForm<GlossaryForm>();
+                        Report("术语表窗出现(补)", gf != null, "");
+                        if (gf != null)
+                        {
+                            bool before = SettingsStore.Load().GlossaryBidirectional;
+                            Click("chkGlossBidir"); Application.DoEvents();
+                            Report("术语双向互译开关落盘",
+                                SettingsStore.Load().GlossaryBidirectional == !before,
+                                before + "->" +
+                                SettingsStore.Load().GlossaryBidirectional);
+                            Click("chkGlossBidir"); Application.DoEvents();
+                            var cmbMode = (ComboBox)Find("cmbGlossImportMode");
+                            cmbMode.SelectedIndex = 1; Application.DoEvents();
+                            bool mode1 = cmbMode.Text.Contains("替换");
+                            cmbMode.SelectedIndex = 2; Application.DoEvents();
+                            bool mode2 = cmbMode.Text.Contains("跳过");
+                            cmbMode.SelectedIndex = 0; Application.DoEvents();
+                            Report("术语导入模式可选", mode1 && mode2 &&
+                                cmbMode.Text.Contains("合并"), cmbMode.Text);
+                            int countBefore = gf.CountForTest;
+                            foreach (string term in new[] { "批量甲XYZ", "批量乙XYZ" })
+                            {
+                                ((TextBox)Find("txtGlossZh")).Text = term;
+                                ((TextBox)Find("txtGlossEn")).Text = "batch " + term;
+                                ((TextBox)Find("txtGlossCat")).Text = "自加";
+                                Click("btnGlossAdd"); Application.DoEvents();
+                            }
+                            Report("术语批量添加两条",
+                                gf.CountForTest == countBefore + 2,
+                                "count=" + gf.CountForTest);
+                            var box = (ListBox)Find("glossaryList");
+                            box.ClearSelected();
+                            for (int i = 0; i < box.Items.Count; i++)
+                                if (box.Items[i].ToString().Contains("批量甲XYZ") ||
+                                    box.Items[i].ToString().Contains("批量乙XYZ"))
+                                    box.SelectedIndices.Add(i);
+                            Application.DoEvents();
+                            Click("btnGlossDelete"); Application.DoEvents();
+                            Report("术语批量删除生效",
+                                gf.CountForTest == countBefore,
+                                "count=" + gf.CountForTest);
+                            Report("术语清空按钮存在",
+                                Find("btnGlossClear") != null,
+                                "不真点，避免清掉用户术语");
+                        }
+                        Click("btnGlossClose");
+                        Next();
+                    }
+                    break;
+                case 38: // 离屏实绘三窗 + 存图 + 非空白断言
                     {
                         PaintShot(_form, "main.png");
                         using (var sf = new SettingsForm(SettingsStore.Load()))
@@ -695,9 +1049,16 @@ namespace LiveCallTranslate
                                 "We can deliver next Tuesday.");
                             sub.AddFragment(false, "Perfect, thank you.",
                                 "太好了，谢谢。");
+                            sub.CommitLiveForTest();
                             Application.DoEvents();
                             PaintShot(sub, "subtitle.png");
                             sub.Close();
+                        }
+                        using (var pf = new PhraseForm(SettingsStore.Load(), null, null))
+                        {
+                            pf.Show(); Application.DoEvents();
+                            PaintShot(pf, "phrase.png");
+                            pf.Close();
                         }
                         Next();
                     }
@@ -708,6 +1069,14 @@ namespace LiveCallTranslate
             }
         }
 
+        static IEnumerable<Control> AllControls(Control parent)
+        {
+            foreach (Control c in parent.Controls)
+            {
+                yield return c;
+                foreach (var d in AllControls(c)) yield return d;
+            }
+        }
         static void PaintShot(Form f, string file)
         {
             try

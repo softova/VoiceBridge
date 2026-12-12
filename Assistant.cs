@@ -187,5 +187,129 @@ namespace LiveCallTranslate
                 return r;
             }
         }
+
+        // v2.1.0 打字播报/话术板：只翻译不回答，译文再合成语音。
+        // translatedOverride 非空时跳过翻译、直接合成该译文。
+        // stage 回调报「翻译中/合成中」，失败 Error 明示不假报。
+        public static Result TranslateSpeak(string key, bool vertex,
+            string text, string translatedOverride,
+            string peerLangName, string myLangName,
+            string glossaryInstruction, Action<string> stage)
+        {
+            var r = new Result();
+            try
+            {
+                if (string.IsNullOrWhiteSpace(translatedOverride))
+                {
+                    if (stage != null) stage("翻译中…");
+                    string prompt =
+                        "You are a simultaneous interpreter in a live phone call. " +
+                        "Translate the following " + myLangName + " text into " +
+                        peerLangName + " only. Output the translation only, " +
+                        "no explanations, no quotes, never answer questions in it. " +
+                        (string.IsNullOrEmpty(glossaryInstruction) ? ""
+                            : glossaryInstruction + " ") +
+                        "Text: " + text;
+                    r.Text = TextModel(key, vertex, prompt);
+                    if (r.Text.Length == 0) { r.Error = "翻译无结果"; return r; }
+                }
+                else r.Text = translatedOverride.Trim();
+                if (stage != null) stage("合成中…");
+                string err;
+                r.Audio48k = Synthesize(key, vertex, r.Text, peerLangName, out err);
+                if (r.Audio48k == null) r.Error = err;
+                return r;
+            }
+            catch (Exception ex)
+            {
+                r.Error = Redact.Clean(ex.Message);
+                return r;
+            }
+        }
+
+        static string TextModel(string key, bool vertex, string prompt)
+        {
+            var ser = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
+            var body = new Dictionary<string, object>
+            {
+                { "contents", new[] { new Dictionary<string, object> {
+                    { "parts", new[] { new Dictionary<string, object> {
+                        { "text", prompt } } } } } } },
+            };
+            string json = null; Exception lastErr = null;
+            foreach (string m in new[] { "gemini-flash-latest",
+                                         "gemini-flash-lite-latest",
+                                         "gemini-3.5-flash-lite" })
+            {
+                try
+                {
+                    json = PostJson(Endpoint(m, key, vertex), key,
+                                    ser.Serialize(body), vertex);
+                    break;
+                }
+                catch (Exception ex) { lastErr = ex; }
+            }
+            if (json == null) throw lastErr;
+            var sb = new StringBuilder();
+            foreach (object p in Parts(json))
+            {
+                var pd = p as Dictionary<string, object>;
+                object t;
+                if (pd != null && pd.TryGetValue("text", out t) && t != null)
+                    sb.Append(t.ToString());
+            }
+            return sb.ToString().Trim();
+        }
+
+        static float[] Synthesize(string key, bool vertex, string text,
+                                  string langName, out string error)
+        {
+            error = "";
+            var ser = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
+            string[] ttsModels = vertex
+                ? new[] { "gemini-2.5-flash-preview-tts" }
+                : new[] { "gemini-3.8-flash-lite-tts", "gemini-2.5-flash-preview-tts" };
+            Exception last = null;
+            foreach (string m in ttsModels)
+            {
+                try
+                {
+                    var tbody = new Dictionary<string, object>
+                    {
+                        { "contents", new[] { new Dictionary<string, object> {
+                            { "parts", new[] { new Dictionary<string, object> {
+                                { "text", "Say naturally in " + langName +
+                                          ": " + text } } } } } } },
+                        { "generationConfig", new Dictionary<string, object> {
+                            { "responseModalities", new[] { "AUDIO" } },
+                            { "speechConfig", new Dictionary<string, object> {
+                                { "voiceConfig", new Dictionary<string, object> {
+                                    { "prebuiltVoiceConfig",
+                                      new Dictionary<string, object> {
+                                          { "voiceName", "Kore" } } } } } } } } },
+                    };
+                    string tjson = PostJson(Endpoint(m, key, vertex), key,
+                                            ser.Serialize(tbody), vertex);
+                    foreach (object p in Parts(tjson))
+                    {
+                        var pd = p as Dictionary<string, object>;
+                        object inline;
+                        if (pd == null || !pd.TryGetValue("inlineData", out inline)) continue;
+                        var id = inline as Dictionary<string, object>;
+                        object data;
+                        if (id == null || !id.TryGetValue("data", out data)) continue;
+                        byte[] pcm = Convert.FromBase64String(data.ToString());
+                        var f24 = new float[pcm.Length / 2];
+                        for (int i = 0; i < f24.Length; i++)
+                            f24[i] = BitConverter.ToInt16(pcm, i * 2) / 32768f;
+                        return AudioUtil.Resample(f24, 24000, 48000);
+                    }
+                    last = new Exception("TTS 无音频返回");
+                }
+                catch (Exception ex) { last = ex; }
+            }
+            error = "TTS 失败: " + (last != null ? Redact.Clean(last.Message) : "?");
+            return null;
+        }
     }
 }

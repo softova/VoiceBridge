@@ -1,4 +1,4 @@
-// 声桥同传 VoiceBridge v2.0.1 术语表（全部自有代码）
+// 声桥同传 VoiceBridge v2.1.0 术语表（全部自有代码）
 // 默认空表，用户自行增删改、CSV/JSON 导入导出；注入方式：Gemini Live setup 的
 // systemInstruction（官方文档明确支持术语表用途），setup 被拒时引擎自动
 // 去掉注入重试；字幕侧再做一层后处理替换兜底。
@@ -293,6 +293,42 @@ namespace LiveCallTranslate
             return n;
         }
 
+        // v2.1.0 导入模式：0合并（同中文覆盖）1替换（清空后导入）
+        // 2跳过已有（同中文不覆盖，只加新词）。返回新增/更新条数。
+        public static int Import(List<GlossaryEntry> into,
+                                 List<GlossaryEntry> incoming, int mode)
+        {
+            if (into == null || incoming == null) return 0;
+            if (mode == 1)
+            {
+                into.Clear();
+                int n = 0;
+                foreach (var e in incoming)
+                {
+                    bool dup = false;
+                    foreach (var x in into)
+                        if (string.Equals(x.Zh, e.Zh, StringComparison.Ordinal))
+                        { dup = true; break; }
+                    if (!dup) { into.Add(e); n++; }
+                }
+                return n;
+            }
+            if (mode == 2)
+            {
+                int n = 0;
+                foreach (var e in incoming)
+                {
+                    bool exists = false;
+                    foreach (var x in into)
+                        if (string.Equals(x.Zh, e.Zh, StringComparison.Ordinal))
+                        { exists = true; break; }
+                    if (!exists) { into.Add(e); n++; }
+                }
+                return n;
+            }
+            return Merge(into, incoming);
+        }
+
         // 注入文本：只指导翻译行为、与目标语言匹配（官方限制）。
         // toEnglish=true 为我方 A 路（中→英），false 为对方 B 路（英→中）。
         public static string BuildInstruction(List<GlossaryEntry> list,
@@ -416,6 +452,21 @@ namespace LiveCallTranslate
             int removed = RemoveLegacyPresets(legacy);
             ok &= removed == 1 && legacy.Count == 2 &&
                   legacy[0].Zh == "我自加的" && legacy[1].En == "my inverter";
+            // v2.1.0 导入模式：合并覆盖 / 跳过已有 / 替换清空
+            var imp = new List<GlossaryEntry>
+            { new GlossaryEntry { Zh = "甲", En = "a1", Cat = "" } };
+            var incoming = new List<GlossaryEntry>
+            {
+                new GlossaryEntry { Zh = "甲", En = "a2", Cat = "" },
+                new GlossaryEntry { Zh = "乙", En = "b", Cat = "" }
+            };
+            int skipN = Import(imp, incoming, 2);
+            ok &= skipN == 1 && imp.Count == 2 && imp[0].En == "a1";
+            int mergeN = Import(imp, incoming, 0);
+            ok &= mergeN == 1 && imp[0].En == "a2";
+            int replaceN = Import(imp, new List<GlossaryEntry>
+            { new GlossaryEntry { Zh = "丙", En = "c", Cat = "" } }, 1);
+            ok &= replaceN == 1 && imp.Count == 1 && imp[0].Zh == "丙";
             Console.WriteLine("GLOSSARY defaultEmpty=1 removedLegacy=" + removed +
                 " csvRoundTrip=" + back.Count +
                 " instructionChars=" + insEn.Length +
