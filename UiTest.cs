@@ -314,7 +314,7 @@ namespace LiveCallTranslate
                         int before = bar.Value;
                         bar.Focus();
                         Application.DoEvents();
-                        PostMessage(bar.Handle, WM_KEYDOWN, (IntPtr)VK_RIGHT, IntPtr.Zero);
+                        PostMessage(bar.Handle, WM_KEYDOWN, (IntPtr)(before >= 100 ? 0x25 : VK_RIGHT), IntPtr.Zero);
                         Application.DoEvents();
                         Next();
                         _waitTicks = 0;
@@ -414,9 +414,9 @@ namespace LiveCallTranslate
                         // 确保字幕窗开着，做聊天式双向/字号/缩放断言
                         if (!_form.SubtitleOpenForTest) { Click("btnSubtitle"); Application.DoEvents(); }
                         var sub = (SubtitleForm)FindForm<SubtitleForm>();
-                        Report("字幕窗默认紧凑", sub != null && sub.Width <= 580 && sub.Height <= 380,
+                        Report("字幕窗双大框", sub != null && sub.Width >= 760 && sub.Height >= 420,
                             "main=" + _form.Width + "x" + _form.Height + " ");
-                        Report("主窗一屏紧凑", _form.Height <= 740, _form.Width + "x" + _form.Height);
+                        Report("主窗一屏紧凑", _form.Height <= 920 && _form.Width >= 940, _form.Width + "x" + _form.Height);
                         Report("字幕窗尺寸", sub != null,
                             sub != null ? sub.Width + "x" + sub.Height : "无字幕窗");
                         if (sub != null)
@@ -454,7 +454,7 @@ namespace LiveCallTranslate
                             Click("btnFontMinus"); Application.DoEvents();
                             Report("字号A-生效", sub.FontSizeForTest == fs,
                                 sub.FontSizeForTest.ToString());
-                            sub.Width = 560; Application.DoEvents();
+                            sub.Width = 860; Application.DoEvents();
                             int w0 = sub.Width;
                             sub.Width = w0 + 80; Application.DoEvents();
                             Report("字幕窗可缩放", sub.Width == w0 + 80,
@@ -686,7 +686,7 @@ namespace LiveCallTranslate
                         int mainButtons = 0;
                         foreach (Control c in AllControls(_form))
                             if (c is Button && c.Visible) mainButtons++;
-                        Report("可用性主界面按钮数受控", mainButtons <= 15, // v2.2.0 +历史钮，仍一排常用
+                        Report("可用性主界面按钮数受控", mainButtons <= 16, // v2.3.0 +串音胶囊（模式区），仍只留常用
                             "visibleButtons=" + mainButtons);
                         Report("可用性一键路径齐全",
                             Find("btnTranslate") != null &&
@@ -1151,6 +1151,47 @@ namespace LiveCallTranslate
                             if (histBak == null)
                             { try { File.Delete(histPath); } catch { } }
                             else File.WriteAllText(histPath, histBak, Encoding.UTF8);
+                            SettingsStore.Save(s0);
+                        }
+                        Next();
+                    }
+                    break;
+                case 40: // v2.3.0 五主题逐个切换 + 主界面左右双框
+                    {
+                        var s0 = SettingsStore.Load();
+                        try
+                        {
+                            var cmb = Find("cmbTheme") as ComboBox;
+                            Report("主题选择存在五主题", cmb != null &&
+                                cmb.Items.Count == 5,
+                                cmb != null ? cmb.Text : "无");
+                            _form.AddMainFragment(true, "明天见。", "See you tomorrow.");
+                            _form.AddMainFragment(false, "Perfect.", "太好了。");
+                            Application.DoEvents();
+                            Report("主界面左右双框内容",
+                                _form.MainMineTextForTest.Contains("See you") &&
+                                _form.MainPeerTextForTest.Contains("太好了") &&
+                                !_form.MainMineTextForTest.Contains("太好了"),
+                                "mine=" + _form.MainMineTextForTest.Length +
+                                " peer=" + _form.MainPeerTextForTest.Length);
+                            Report("串音胶囊存在", Find("btnCrosstalk") != null, "");
+                            if (cmb != null)
+                            {
+                                for (int i = 0; i < 5; i++)
+                                {
+                                    cmb.SelectedIndex = i;
+                                    Application.DoEvents();
+                                    Report("主题切换 " + Theme.Names[i],
+                                        _form.ThemeIndexForTest == i &&
+                                        SettingsStore.Load().ThemeIndex == i,
+                                        "bg=" + _form.BackColor);
+                                    PaintShot(_form, "main-theme" + i + ".png");
+                                }
+                            }
+                        }
+                        finally
+                        {
+                            _form.SwitchTheme(s0.ThemeIndex);
                             SettingsStore.Save(s0);
                         }
                         Next();
