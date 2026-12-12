@@ -1,10 +1,11 @@
-// 声桥同传 VoiceBridge v2.0.0 术语表（全部自有代码）
-// 增删改、CSV/JSON 导入导出、行业预置词；注入方式：Gemini Live setup 的
+// 声桥同传 VoiceBridge v2.0.1 术语表（全部自有代码）
+// 默认空表，用户自行增删改、CSV/JSON 导入导出；注入方式：Gemini Live setup 的
 // systemInstruction（官方文档明确支持术语表用途），setup 被拒时引擎自动
 // 去掉注入重试；字幕侧再做一层后处理替换兜底。
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Security.Cryptography;
 using System.Text;
 using System.Web.Script.Serialization;
 
@@ -29,18 +30,122 @@ namespace LiveCallTranslate
             get { return Path.Combine(SettingsStore.Dir, "glossary.json"); }
         }
 
+        // v2.0.1 迁移标记：只在首次升级时清掉 v2.0.0 预置原样条目，
+        // 用户自加/改过的保留；迁移后用户再加同名词条不会被误删。
+        static string MigrationMarkerPath
+        {
+            get { return Path.Combine(SettingsStore.Dir, "glossary-v201-migrated"); }
+        }
+
         public static List<GlossaryEntry> Load()
         {
+            var list = new List<GlossaryEntry>();
             try
             {
                 if (File.Exists(FilePath))
                 {
-                    var list = ParseJson(File.ReadAllText(FilePath, Encoding.UTF8));
-                    if (list != null) return list;
+                    var parsed = ParseJson(File.ReadAllText(FilePath, Encoding.UTF8));
+                    if (parsed != null) list = parsed;
                 }
             }
             catch { }
-            return Presets();
+            try
+            {
+                if (!File.Exists(MigrationMarkerPath))
+                {
+                    int removed = RemoveLegacyPresets(list);
+                    Directory.CreateDirectory(SettingsStore.Dir);
+                    File.WriteAllText(MigrationMarkerPath, "2.0.1", Encoding.UTF8);
+                    if (removed > 0) Save(list);
+                }
+            }
+            catch { }
+            return list;
+        }
+
+        // 旧预置条目的指纹（仅用于识别并清除，不含术语内容本身）
+        static readonly HashSet<string> LegacyPresetHashes =
+            new HashSet<string>
+        {
+            "6b5c41af4ff8eb94",
+            "80d18991207a2aae",
+            "cd34a0f6edad9ada",
+            "4af7892616d94d9d",
+            "74523c8e02f35f73",
+            "848d30e079513c95",
+            "265dd94eb1571453",
+            "efd84d3656b8892c",
+            "c73d353c874a2c97",
+            "9a5f5e78eda2d73b",
+            "6d03c3f0e46a5863",
+            "fc97e098487cfe7b",
+            "28ca13066458e401",
+            "fd11760a45715f5d",
+            "6f9d9ccef80f249c",
+            "58832992359ed603",
+            "0c2ced0cf3eca98e",
+            "e2ff97bfbb8b2273",
+            "8d727513ad5cf4c8",
+            "426c7d57a1303593",
+            "164165f9e1d71aca",
+            "fa0bb96a55e13e63",
+            "52679d19a5bfde7e",
+            "a49e95d1e4b32fe5",
+            "79ddb18ed6d060f8",
+            "595976b443455f58",
+            "df46ad74eaf11a27",
+            "134f5f6d39a6fb31",
+            "10a85239ec6b14ee",
+            "0a70f64819e7be46",
+            "76c024c9ccdac0f7",
+            "b1d3106af8cc3f5b",
+            "6faade8f56217d4c",
+            "6a2eb5a07731ec23",
+            "5bef2744d3db5525",
+            "aa9b994821a3ae8d",
+            "ea118d1380cf8271",
+            "12208943233f581e",
+            "3de662209bff3487",
+            "de8e2ae288184dd3",
+            "7ea5ab40bd398ab2",
+            "6cb0a537ecc4be80",
+            "5f234d8bb08091e9",
+            "25ed62c5a667b1d2",
+            "5ef0d13d30c69a71",
+            "71487a653f7d0cae",
+            "c99948e1898e8339",
+            "c99e4b43a71120c7",
+            "515b6ef296144770",
+            "ce05a32185702ccb",
+            "a91786194e19818b",
+            "c66bf125e76a90f6",
+            "21b2bb6f9a5c0c3e",
+            "a4e0a6798a0e3e22",
+            "1e8a9eea4b489aaa",
+            "c32cf7752f451b9d",
+            "a057a98026b99363",
+            "b3037fc23bae075f",
+            "d5f9f9e04e1f80bb",
+            "db785482c5fdb4ac"
+        };
+
+        static string EntryHash(GlossaryEntry e)
+        {
+            string raw = (e.Zh ?? "") + "\t" + (e.En ?? "") + "\t" + (e.Cat ?? "");
+            using (var sha = SHA256.Create())
+            {
+                byte[] h = sha.ComputeHash(Encoding.UTF8.GetBytes(raw));
+                var sb = new StringBuilder();
+                for (int i = 0; i < 8; i++) sb.Append(h[i].ToString("x2"));
+                return sb.ToString();
+            }
+        }
+
+        // 清除与旧预置完全一致的条目，返回清除数；用户自加/改过的保留
+        public static int RemoveLegacyPresets(List<GlossaryEntry> list)
+        {
+            if (list == null) return 0;
+            return list.RemoveAll(e => LegacyPresetHashes.Contains(EntryHash(e)));
         }
 
         public static void Save(List<GlossaryEntry> list)
@@ -262,114 +367,56 @@ namespace LiveCallTranslate
             }
         }
 
-        public static List<GlossaryEntry> Presets()
-        {
-            var l = new List<GlossaryEntry>();
-            Action<string, string, string> add = (zh, en, cat) =>
-                l.Add(new GlossaryEntry { Zh = zh, En = en, Cat = cat });
-            // 太阳能
-            add("逆变器", "inverter", "太阳能");
-            add("光伏板", "solar panel", "太阳能");
-            add("磷酸铁锂电池", "LiFePO4 battery", "太阳能");
-            add("保护板", "BMS", "太阳能");
-            add("主动均衡", "active balancing", "太阳能");
-            add("充电控制器", "charge controller", "太阳能");
-            add("市电", "grid power", "太阳能");
-            add("并网", "grid-tied", "太阳能");
-            add("离网", "off-grid", "太阳能");
-            add("储能", "energy storage", "太阳能");
-            add("空开", "circuit breaker", "太阳能");
-            add("波纹管", "corrugated conduit", "太阳能");
-            add("线缆", "cable", "太阳能");
-            add("压线钳", "crimping tool", "太阳能");
-            add("万用表", "multimeter", "太阳能");
-            add("电压", "voltage", "太阳能");
-            add("电流", "current", "太阳能");
-            add("功率", "power", "太阳能");
-            add("电量", "battery level", "太阳能");
-            add("充满", "fully charged", "太阳能");
-            add("放电", "discharge", "太阳能");
-            add("切换开关", "transfer switch", "太阳能");
-            add("电表", "electricity meter", "太阳能");
-            add("支架", "mounting bracket", "太阳能");
-            // 监控
-            add("摄像头", "security camera", "监控");
-            add("录像机", "NVR", "监控");
-            add("硬盘", "hard drive", "监控");
-            add("网线", "network cable", "监控");
-            add("水晶头", "RJ45 connector", "监控");
-            add("交换机", "network switch", "监控");
-            add("路由器", "router", "监控");
-            add("夜视", "night vision", "监控");
-            add("移动侦测", "motion detection", "监控");
-            add("回放", "playback", "监控");
-            add("远程查看", "remote viewing", "监控");
-            add("布线", "cabling", "监控");
-            add("电源适配器", "power adapter", "监控");
-            add("防水", "waterproof", "监控");
-            add("清晰度", "image quality", "监控");
-            add("安装调试", "installation and setup", "监控");
-            // 售后
-            add("保修", "warranty", "售后");
-            add("维修", "repair", "售后");
-            add("更换", "replacement", "售后");
-            add("退货", "return", "售后");
-            add("退款", "refund", "售后");
-            add("发票", "invoice", "售后");
-            add("报价", "quotation", "售后");
-            add("上门服务", "on-site service", "售后");
-            add("预约", "appointment", "售后");
-            add("故障", "fault", "售后");
-            add("报警", "alarm", "售后");
-            add("重启", "restart", "售后");
-            add("恢复出厂设置", "factory reset", "售后");
-            add("固件升级", "firmware update", "售后");
-            add("配件", "spare parts", "售后");
-            add("送货", "delivery", "售后");
-            add("安装费", "installation fee", "售后");
-            add("定金", "deposit", "售后");
-            add("尾款", "balance payment", "售后");
-            add("合同", "contract", "售后");
-            return l;
-        }
-
         public static int RunSelfTest()
         {
             bool ok = true;
-            var list = Presets();
-            ok &= list.Count >= 50;
+            var list = new List<GlossaryEntry>
+            {
+                new GlossaryEntry { Zh = "测试词", En = "test term", Cat = "自加" },
+                new GlossaryEntry { Zh = "样例", En = "sample", Cat = "" }
+            };
             string csv = ToCsv(list);
             var back = ParseCsv(csv);
             ok &= back.Count == list.Count && back[0].Zh == list[0].Zh &&
                   back[0].En == list[0].En;
-            var quoted = ParseCsv("中文,英文,分类\r\n\"测试,词\",\"test, word\",售后\r\n");
+            var quoted = ParseCsv("中文,英文,分类\r\n\"测试,词\",\"test, word\",自加\r\n");
             ok &= quoted.Count == 1 && quoted[0].Zh == "测试,词" &&
                   quoted[0].En == "test, word";
             string json = ToJson(list);
             var jback = ParseJson(json);
             ok &= jback != null && jback.Count == list.Count;
-            var upper = ParseJson("[{\"Zh\":\"逆变器\",\"En\":\"inverter\",\"Cat\":\"太阳能\"}]");
+            var upper = ParseJson("[{\"Zh\":\"测试词\",\"En\":\"test term\",\"Cat\":\"自加\"}]");
             ok &= upper != null && upper.Count == 1;
             string insEn = BuildInstruction(list, true);
             string insZh = BuildInstruction(list, false);
-            ok &= insEn.Contains("逆变器 = inverter") &&
-                  insZh.Contains("inverter = 逆变器") &&
+            ok &= insEn.Contains("测试词 = test term") &&
+                  insZh.Contains("test term = 测试词") &&
                   insEn.Length < 4000;
-            ok &= ApplyPostProcess("这个逆变器很好", list, true)
-                      .Contains("inverter");
-            ok &= ApplyPostProcess("the Inverter is good", list, false)
-                      .Contains("逆变器");
-            ok &= ApplyPostProcess("inverters are good", list, false)
-                      .Contains("inverters"); // 词边界不误伤
-            var mergeTarget = Presets();
+            ok &= BuildInstruction(new List<GlossaryEntry>(), true) == "";
+            ok &= ApplyPostProcess("这个测试词很好", list, true)
+                      .Contains("test term");
+            ok &= ApplyPostProcess("the Test Term is good", list, false)
+                      .Contains("测试词");
+            ok &= ApplyPostProcess("test terms are good", list, false)
+                      .Contains("test terms");
+            var mergeTarget = new List<GlossaryEntry>(list);
             int before = mergeTarget.Count;
             int changed = Merge(mergeTarget, new List<GlossaryEntry>
             {
-                new GlossaryEntry { Zh = "新术语", En = "new term", Cat = "售后" },
-                new GlossaryEntry { Zh = "逆变器", En = "power inverter", Cat = "太阳能" }
+                new GlossaryEntry { Zh = "新术语", En = "new term", Cat = "自加" },
+                new GlossaryEntry { Zh = "测试词", En = "testing term", Cat = "自加" }
             });
             ok &= changed == 2 && mergeTarget.Count == before + 1;
-            Console.WriteLine("GLOSSARY presets=" + list.Count +
+            var legacy = new List<GlossaryEntry>
+            {
+                new GlossaryEntry { Zh = "逆变器", En = "inverter", Cat = "太阳能" },
+                new GlossaryEntry { Zh = "我自加的", En = "mine", Cat = "" },
+                new GlossaryEntry { Zh = "逆变器", En = "my inverter", Cat = "太阳能" }
+            };
+            int removed = RemoveLegacyPresets(legacy);
+            ok &= removed == 1 && legacy.Count == 2 &&
+                  legacy[0].Zh == "我自加的" && legacy[1].En == "my inverter";
+            Console.WriteLine("GLOSSARY defaultEmpty=1 removedLegacy=" + removed +
                 " csvRoundTrip=" + back.Count +
                 " instructionChars=" + insEn.Length +
                 (ok ? " PASS" : " FAIL"));
