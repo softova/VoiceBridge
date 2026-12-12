@@ -165,17 +165,62 @@ namespace LiveCallTranslate
             return info;
         }
 
+        // Release 资产为空/下载失败（如 404）时的兜底源：main 分支同名文件。
+        public const string RawExeUrl =
+            "https://raw.githubusercontent.com/softova/VoiceBridge/main/LiveCallTranslate.exe";
+        public const string RawShaUrl =
+            "https://raw.githubusercontent.com/softova/VoiceBridge/main/sha256.txt";
+
+        // 成对下载 exe+sha256.txt 并校验；任一步失败返回 null 并在 error 说明。
+        static byte[] DownloadVerifiedPair(string exeUrl, string shaUrl,
+                                           out string error, out bool verifyFailed)
+        {
+            error = ""; verifyFailed = false;
+            try
+            {
+                if (string.IsNullOrEmpty(exeUrl) || string.IsNullOrEmpty(shaUrl))
+                {
+                    error = "缺少 exe 或 sha256.txt 地址";
+                    return null;
+                }
+                byte[] exe = Download(exeUrl);
+                string shaText = Encoding.UTF8.GetString(Download(shaUrl));
+                if (!VerifySha256(exe, shaText))
+                {
+                    verifyFailed = true;
+                    error = "SHA256 校验失败";
+                    return null;
+                }
+                return exe;
+            }
+            catch (Exception ex)
+            {
+                error = Redact.Clean(ex.Message);
+                return null;
+            }
+        }
+
         // 下载+校验+替换+重启。成功返回 ""（进程随后退出重启），失败返回原因且旧版完好。
+        // 第一路 Release 资产，失败（404/校验不过等）改走 main 分支 raw 兜底，
+        // 两路都失败才报错；校验/回滚逻辑与原来一致。
         public static string DownloadAndApply(ReleaseInfo info)
         {
             try
             {
-                if (string.IsNullOrEmpty(info.ExeUrl) || string.IsNullOrEmpty(info.ShaUrl))
-                    return "Release 缺少 exe 或 sha256.txt，未更新";
-                byte[] exe = Download(info.ExeUrl);
-                string shaText = Encoding.UTF8.GetString(Download(info.ShaUrl));
-                if (!VerifySha256(exe, shaText))
-                    return "SHA256 校验失败，已放弃更新（旧版未动）";
+                string err1, err2; bool vf1, vf2;
+                byte[] exe = DownloadVerifiedPair(info.ExeUrl, info.ShaUrl,
+                                                  out err1, out vf1);
+                if (exe == null)
+                    exe = DownloadVerifiedPair(RawExeUrl, RawShaUrl,
+                                               out err2, out vf2);
+                else { err2 = ""; vf2 = false; }
+                if (exe == null)
+                {
+                    if (vf1 && vf2)
+                        return "SHA256 校验失败，已放弃更新（旧版未动）";
+                    return "更新下载失败（旧版保留）：Release 资产：" + err1 +
+                           "；main 分支兜底：" + err2;
+                }
                 string self = Process.GetCurrentProcess().MainModule.FileName;
                 string dir = Path.GetDirectoryName(self);
                 string tmpNew = Path.Combine(dir, "LiveCallTranslate.new.exe");
