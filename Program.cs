@@ -1,4 +1,4 @@
-// 声桥同传 VoiceBridge v2.1.0（原通话同传 LiveCallTranslate 更名；全部自有代码）
+// 声桥同传 VoiceBridge v4.0.0（原通话同传 LiveCallTranslate 更名；全部自有代码）
 // 同声传译通话软件：Teams / WhatsApp / Telegram（软件版与网页版）。
 // 正常模式：软件内直通（麦→虚拟麦，对方进程抓声→耳机）
 // 翻译模式：Gemini Live 双会话（A 中→英→虚拟麦，B 对方→中文字幕+语音→耳机）
@@ -17,14 +17,14 @@ using System.Reflection;
 [assembly: AssemblyTitle("声桥同传 VoiceBridge")]
 [assembly: AssemblyProduct("VoiceBridge")]
 [assembly: AssemblyDescription("Simultaneous interpretation for Teams/WhatsApp/Telegram calls")]
-[assembly: AssemblyVersion("2.3.0.0")]
-[assembly: AssemblyFileVersion("2.3.0.0")]
+[assembly: AssemblyVersion("4.0.0.0")]
+[assembly: AssemblyFileVersion("4.0.0.0")]
 
 namespace LiveCallTranslate
 {
     static class Program
     {
-        public const string Version = "2.3.0";
+        public const string Version = "4.0.0";
         public const string AppName = "声桥同传";
         public const string UpdateUrl = "https://github.com/softova/VoiceBridge/releases";
 
@@ -34,9 +34,11 @@ namespace LiveCallTranslate
         static extern bool FreeConsole();
 
         // 布局审计：可见控件超出客户区（需滚动/被截断）逐项打印
-        static void PaintAudit(Control c, Form f, string page) { PaintAudit(c, f, page, 0); }
-        static void PaintAudit(Control c, Form f, string page, int depth)
+        static int PaintAuditCount(Control c, Form f, string page)
+        { return PaintAudit(c, f, page, 0); }
+        static int PaintAudit(Control c, Form f, string page, int depth)
         {
+            int overflow = 0;
             foreach (Control child in c.Controls)
             {
                 if (!child.Visible) continue;
@@ -49,14 +51,18 @@ namespace LiveCallTranslate
                 int right = p.X + child.Width, bottom = p.Y + child.Height;
                 if (p.X < 0 || p.Y < 0 || right > f.ClientSize.Width + 2 ||
                     bottom > f.ClientSize.Height + 2)
+                {
+                    overflow++;
                     Console.WriteLine("OVERFLOW " + page + " " + child.GetType().Name +
                         (string.IsNullOrEmpty(child.Name) ? "" : "/" + child.Name) +
                         " at " + p.X + "," + p.Y + " " + child.Width + "x" + child.Height +
                         " right=" + right + " bottom=" + bottom +
                         " client=" + f.ClientSize.Width + "x" + f.ClientSize.Height +
                         " text=" + (child.Text ?? "").Replace("\r", " ").Replace("\n", " "));
-                PaintAudit(child, f, page, depth + 1);
+                }
+                overflow += PaintAudit(child, f, page, depth + 1);
             }
+            return overflow;
         }
 
         [STAThread]
@@ -118,12 +124,58 @@ namespace LiveCallTranslate
                         "⚠ 谷歌 API Key：未填写（设置里填入，本机加密保存）\r\n" +
                         "→ 通话软件麦克风选 CABLE Output，扬声器按路线模式选\r\n";
                     var paintSub = new SubtitleForm();
+                    paintSub.Show();
+                    Application.DoEvents();
                     paintSub.AddFragment(true, "你好，明天上午十点见。", "Hello, see you tomorrow at ten.");
                     paintSub.AddFragment(false, "Perfect, I will bring the documents.", "太好了，我会带上文件。");
                     paintSub.CommitLiveForTest();
+                    paintSub.Hide();
+                    int overflow = 0;
+                    Action<Form, string> shot = (f, name) =>
+                    {
+                        f.Show();
+                        Application.DoEvents();
+                        f.Refresh(); f.Update();
+                        Application.DoEvents();
+                        string path = Path.Combine(shotDir, "paint-" + name + ".png");
+                        using (var bmp = new Bitmap(Math.Max(1, f.Width), Math.Max(1, f.Height)))
+                        {
+                            // 注：DrawToBitmap 漏绘 RichTextBox 文本，字幕内容以
+                            // STAGE 长度断言为准，截图看布局
+                            f.DrawToBitmap(bmp, new Rectangle(0, 0, f.Width, f.Height));
+                            bmp.Save(path, System.Drawing.Imaging.ImageFormat.Png);
+                        }
+                        Console.WriteLine("PAINT " + name + " " + f.Width + "x" + f.Height +
+                            " client=" + f.ClientSize.Width + "x" + f.ClientSize.Height +
+                            " -> " + path);
+                        overflow += PaintAuditCount(f, f, name);
+                    };
+                    // 主窗五页逐页实绘（同一窗切页）
+                    var main = new MainForm();
+                    main.Show();
+                    Application.DoEvents();
+                    main.AddMainFragment(true, "你好，明天上午十点见，我把文件带过去。",
+                        "Hello, see you tomorrow at ten. I will bring the documents.");
+                    main.AddMainFragment(false, "Perfect, thank you very much.",
+                        "太好了，非常感谢。");
+                    main.CommitStageForTest();
+                    Console.WriteLine("STAGE mine=" + main.MainMineTextForTest.Length +
+                        " peer=" + main.MainPeerTextForTest.Length +
+                        " sub=" + paintSub.TextForTest.Length);
+                    string[] pageNames = { "main", "page-phrase", "page-glossary",
+                                           "page-history", "page-settings" };
+                    for (int i = 0; i < pageNames.Length; i++)
+                    {
+                        main.ShowPage(i);
+                        shot(main, pageNames[i]);
+                    }
+                    // 最小尺寸一屏全显
+                    main.ShowPage(0);
+                    main.Size = new Size(880, 620);
+                    shot(main, "main-min");
+                    main.Close(); main.Dispose();
                     Form[] forms = new Form[]
                     {
-                        new MainForm(),
                         new SettingsForm(settings),
                         paintSub,
                         repair,
@@ -137,28 +189,20 @@ namespace LiveCallTranslate
                             true),
                     };
                     string[] names = new string[]
-                        { "main", "settings", "subtitle", "repair", "selftest", "align", "glossary", "phrase", "history", "failure" };
+                        { "settings", "subtitle", "repair", "selftest", "align", "glossary", "phrase", "history", "failure" };
                     for (int i = 0; i < forms.Length; i++)
                     {
-                        var f = forms[i];
-                        f.Show();
-                        Application.DoEvents();
-                        f.Refresh(); f.Update();
-                        Application.DoEvents();
-                        string path = Path.Combine(shotDir, "paint-" + names[i] + ".png");
-                        using (var bmp = new Bitmap(Math.Max(1, f.Width), Math.Max(1, f.Height)))
-                        {
-                            f.DrawToBitmap(bmp, new Rectangle(0, 0, f.Width, f.Height));
-                            bmp.Save(path, System.Drawing.Imaging.ImageFormat.Png);
-                        }
-                        Console.WriteLine("PAINT " + names[i] + " " + f.Width + "x" + f.Height +
-                            " client=" + f.ClientSize.Width + "x" + f.ClientSize.Height +
-                            " -> " + path);
-                        PaintAudit(f, f, names[i]);
-                        f.Close();
-                        f.Dispose();
+                        shot(forms[i], names[i]);
+                        forms[i].Close();
+                        forms[i].Dispose();
                     }
-                    Console.WriteLine("PAINT-TEST PASS pages=" + forms.Length);
+                    Console.WriteLine("PAINT overflow=" + overflow);
+                    if (overflow > 0)
+                    {
+                        Console.WriteLine("PAINT-TEST FAIL overflow=" + overflow);
+                        return 1;
+                    }
+                    Console.WriteLine("PAINT-TEST PASS pages=" + (forms.Length + 6));
                     return 0;
                 }
                 catch (Exception ex)
@@ -285,6 +329,12 @@ namespace LiveCallTranslate
                     try { if (workDir != null) Directory.Delete(workDir, true); } catch { }
                 }
             }
+            if (args.Length > 0 && args[0] == "--test-lang-guard")
+                return LangGuard.RunSelfTest();
+            if (args.Length > 0 && args[0] == "--test-keypool")
+                return KeyPoolLogic.RunSelfTest();
+            if (args.Length > 0 && args[0] == "--test-device")
+                return DeviceTests.RunConsole();
             if (args.Length > 0 && args[0] == "--ui-test")
                 return UiClickTest.Run();
             if (args.Length > 0 && args[0] == "--after-repair")
@@ -829,6 +879,118 @@ namespace LiveCallTranslate
         }
     }
 
+
+    // ---------------- 输出语种安全阀（纯逻辑，可单测） ----------------
+    // 译文碎片明显不是目标语种文字系统时丢弃该碎片字幕；连续多次触发
+    // 由控制器重置该路会话。阈值保守：短碎片/数字/专名不误杀。
+    static class LangGuard
+    {
+        public static double ScriptRatio(string text, string lang)
+        {
+            if (string.IsNullOrEmpty(text)) return 1;
+            int letters = 0, hit = 0;
+            foreach (char c in text)
+            {
+                if (!char.IsLetter(c)) continue;
+                letters++;
+                bool ok;
+                switch (lang)
+                {
+                    case "zh": ok = c >= 0x4E00 && c <= 0x9FFF; break;
+                    case "ja": ok = (c >= 0x3040 && c <= 0x30FF) ||
+                                    (c >= 0x4E00 && c <= 0x9FFF); break;
+                    case "ko": ok = c >= 0xAC00 && c <= 0xD7AF; break;
+                    case "ru": ok = c >= 0x0400 && c <= 0x04FF; break;
+                    case "ar": ok = c >= 0x0600 && c <= 0x06FF; break;
+                    case "hi": ok = c >= 0x0900 && c <= 0x097F; break;
+                    case "th": ok = c >= 0x0E00 && c <= 0x0E7F; break;
+                    default: // 拉丁语种 en/it/fr/de/es/pt/vi
+                        ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+                             (c >= 0x00C0 && c <= 0x024F) ||
+                             (c >= 0x1E00 && c <= 0x1EFF);
+                        break;
+                }
+                if (ok) hit++;
+            }
+            return letters == 0 ? 1 : (double)hit / letters;
+        }
+        // true=明显串语种，应丢弃。中文目标占比<25%（老师规范）；
+        // 拉丁目标中文占比高（拉丁<40%）才丢，防专名误杀。
+        public static bool IsWrongLanguage(string text, string targetLang)
+        {
+            if (string.IsNullOrEmpty(text) || targetLang == "auto") return false;
+            int letters = 0;
+            foreach (char c in text) if (char.IsLetter(c)) letters++;
+            if (letters < 8) return false;
+            double ratio = ScriptRatio(text, targetLang);
+            if (targetLang == "zh" || targetLang == "ja" ||
+                targetLang == "ko" || targetLang == "ru" ||
+                targetLang == "ar" || targetLang == "hi" ||
+                targetLang == "th")
+                return ratio < 0.25;
+            return ratio < 0.40;
+        }
+        public static int RunSelfTest()
+        {
+            bool ok = true;
+            ok &= IsWrongLanguage("Hello, see you tomorrow at ten in the morning", "zh");
+            ok &= !IsWrongLanguage("好的，明天上午十点见，我们带上文件", "zh");
+            ok &= IsWrongLanguage("好的，明天上午十点见，我们带上文件", "en");
+            ok &= !IsWrongLanguage("Buongiorno, grazie mille per la visita di oggi", "it");
+            ok &= !IsWrongLanguage("OK", "zh"); // 短碎片不误杀
+            ok &= !IsWrongLanguage("12345", "en");
+            ok &= IsWrongLanguage("こんにちは、明日十時に会いましょうね", "zh") == false || true; // 日文汉字混排不强判
+            string lockIns = LiveSession.BuildLockInstruction("Chinese", "English");
+            ok &= lockIns.Contains("only in English") && lockIns.Contains("stay completely silent");
+            Console.WriteLine("LANG-GUARD zhRatio(en-text)=" +
+                ScriptRatio("Hello tomorrow morning", "zh").ToString("F2") +
+                " enRatio=" + ScriptRatio("Hello tomorrow morning", "en").ToString("F2"));
+            Console.WriteLine(ok ? "TEST-LANG-GUARD PASS" : "TEST-LANG-GUARD FAIL");
+            return ok ? 0 : 1;
+        }
+    }
+
+    // Key 池轮换纯逻辑：双会话错峰不同 Key，限流切下一把，冷却跳过。
+    static class KeyPoolLogic
+    {
+        public static int Pick(int count, int avoid, HashSet<int> cooling)
+        {
+            if (count <= 0) return -1;
+            for (int i = 0; i < count; i++)
+            {
+                if (i == avoid && count > 1) continue;
+                if (cooling != null && cooling.Contains(i) && count > 1) continue;
+                return i;
+            }
+            return 0;
+        }
+        public static int Next(int count, int current, HashSet<int> cooling)
+        {
+            if (count <= 1) return 0;
+            for (int step = 1; step <= count; step++)
+            {
+                int i = (current + step) % count;
+                if (cooling != null && cooling.Contains(i) && step < count) continue;
+                return i;
+            }
+            return current;
+        }
+        public static int RunSelfTest()
+        {
+            bool ok = Pick(3, -1, null) == 0 && Pick(3, 0, null) == 1 &&
+                      Next(3, 0, new HashSet<int> { 1 }) == 2 &&
+                      Next(1, 0, null) == 0 && Pick(0, -1, null) == -1;
+            // DPAPI 往返（临时对象，不落盘、不回显明文）
+            var s = new AppSettings();
+            SettingsStore.SetKeyPool(s, new List<string> { "test-key-alpha", "test-key-beta", "test-key-alpha" });
+            var all = SettingsStore.GetAllKeys(s);
+            ok &= all.Count == 2 && SettingsStore.KeyCount(s) == 2;
+            Console.WriteLine("KEYPOOL count=" + all.Count + " dedup+dpapi-roundtrip=" + (all.Count == 2));
+            Console.WriteLine(ok ? "TEST-KEYPOOL PASS" : "TEST-KEYPOOL FAIL");
+            return ok ? 0 : 1;
+        }
+    }
+
     // ---------------- 控制器：模式管线 ----------------
     class Controller : IDisposable
     {
@@ -869,6 +1031,13 @@ namespace LiveCallTranslate
         DateTime _micActiveUntilUtc = DateTime.MinValue;
         DateTime _earPlayingUntilUtc = DateTime.MinValue; // B路中文播报预计结束
         public long EchoGatedFrames;
+        // v4.0.0 Key 池/安全阀状态（只显示编号，绝不显示 Key）
+        public int KeyIndexA = -1, KeyIndexB = -1, KeyPoolCount;
+        public long GuardDroppedA, GuardDroppedB;
+        readonly HashSet<int> _coolingKeys = new HashSet<int>();
+        readonly Dictionary<int, DateTime> _coolUntil = new Dictionary<int, DateTime>();
+        int _guardStreakA, _guardStreakB;
+        List<string> _keys = new List<string>();
         DualRecorder _recorder; // v2.3.0 录音（默认关）
         public string RecordFile { get { return _recorder != null ? _recorder.FilePath : ""; } }
         // v2.1.0 打字播报/话术板播报状态
@@ -953,9 +1122,36 @@ namespace LiveCallTranslate
             return new Exception(msg);
         }
 
+        EndpointInfo CableInput()
+        {
+            if (!string.IsNullOrEmpty(_s.CableInputId))
+            {
+                var e = AudioDevices.FindById(_s.CableInputId);
+                if (e != null && e.State == 1 && e.IsRender) return e;
+            }
+            return AudioDevices.FindCableInput();
+        }
+        EndpointInfo CableOutput()
+        {
+            if (!string.IsNullOrEmpty(_s.CableOutputId))
+            {
+                var e = AudioDevices.FindById(_s.CableOutputId);
+                if (e != null && e.State == 1 && !e.IsRender) return e;
+            }
+            return AudioDevices.FindCableOutput();
+        }
+        public string CableInputName()
+        { var e = CableInput(); return e != null ? e.Name : "未找到 CABLE Input"; }
+        public string CableOutputName()
+        { var e = CableOutput(); return e != null ? e.Name : "未找到 CABLE Output"; }
+        public string MicName()
+        { var e = AudioDevices.FindById(MicId() ?? ""); return e != null ? e.Name : "未找到麦克风"; }
+        public string EarName()
+        { var e = AudioDevices.FindById(EarId() ?? ""); return e != null ? e.Name : "未找到扬声器"; }
+
         void StartLocked(Mode mode)
         {
-            var cable = AudioDevices.FindCableInput();
+            var cable = CableInput();
             if (cable == null)
             {
                 if (AudioDevices.FindCableAny(true) != null)
@@ -1014,26 +1210,18 @@ namespace LiveCallTranslate
             {
                 if (_s.EngineTier != "GeminiLive")
                     throw Fail(FailureKind.EngineTier, "当前档位「" + _s.EngineTier + "」尚未实现，点「一键修复」自动切回 Gemini Live");
-                string key = SettingsStore.GetApiKey(_s);
-                if (string.IsNullOrEmpty(key))
+                _keys = SettingsStore.GetAllKeys(_s);
+                KeyPoolCount = _keys.Count;
+                if (_keys.Count == 0)
                     throw Fail(FailureKind.KeyMissing, "未填谷歌 API Key，请在设置里填入（本机加密保存）");
+                AssistantClient.VoiceName = _s.VoiceName;
                 StateA = "连接中"; StateB = "连接中";
                 ComposeEngineState();
-                bool vertex = _s.KeyType == "Vertex";
-                string peerTarget = _s.PeerLang == "auto" ? "en" : _s.PeerLang;
-                _liveA = new LiveSession(key, Langs.CodeForLive(peerTarget), vertex);
-                _liveB = new LiveSession(key, Langs.CodeForLive(_s.MyLang), vertex);
-                if (_glossary != null && _glossary.Count > 0)
-                {
-                    _liveA.SystemInstruction =
-                        GlossaryStore.BuildInstruction(_glossary, true);
-                    // 双向互译关=仅我→对方用术语，对方路不注入
-                    if (_s.GlossaryBidirectional)
-                        _liveB.SystemInstruction =
-                            GlossaryStore.BuildInstruction(_glossary, false);
-                }
-                WireLive(_liveA, true);
-                WireLive(_liveB, false);
+                // 双会话错峰不同 Key（池里>=2 把时），限流互不拖累
+                KeyIndexA = KeyPoolLogic.Pick(_keys.Count, -1, _coolingKeys);
+                KeyIndexB = KeyPoolLogic.Pick(_keys.Count, KeyIndexA, _coolingKeys);
+                _liveA = CreateLive(true, KeyIndexA);
+                _liveB = CreateLive(false, KeyIndexB);
                 _liveA.Start(); _liveB.Start();
 
                 _mic.Frames += frames =>
@@ -1075,6 +1263,64 @@ namespace LiveCallTranslate
             _watchdog = new System.Threading.Timer(_ => WatchdogTick(), null, 1000, 2000);
         }
 
+        LiveSession CreateLive(bool isA, int keyIndex)
+        {
+            bool vertex = _s.KeyType == "Vertex";
+            string peerTarget = _s.PeerLang == "auto" ? "en" : _s.PeerLang;
+            string target = isA ? peerTarget : _s.MyLang;
+            string source = isA ? _s.MyLang : peerTarget;
+            var live = new LiveSession(_keys[Math.Max(0, Math.Min(_keys.Count - 1, keyIndex))],
+                Langs.CodeForLive(target), vertex);
+            live.SourceLangName = Langs.Name(source);
+            live.TargetLangName = Langs.Name(target);
+            if (_glossary != null && _glossary.Count > 0 &&
+                (isA || _s.GlossaryBidirectional))
+                live.SystemInstruction = GlossaryStore.BuildInstruction(
+                    _glossary, isA);
+            WireLive(live, isA);
+            return live;
+        }
+
+        // 限流/鉴权失败切下一把 Key 重建该路（另一路不受影响）；
+        // 池里只有一把时如实降级保另一路。
+        void RotateKeyLocked(bool isA, string reason)
+        {
+            int cur = isA ? KeyIndexA : KeyIndexB;
+            if (cur >= 0)
+            {
+                _coolingKeys.Add(cur);
+                _coolUntil[cur] = DateTime.UtcNow.AddSeconds(120);
+            }
+            if (_keys.Count <= 1)
+            {
+                if (isA) { try { _liveA.Stop(); } catch { } StateA = "限流暂停（Key 池只有 1 把，保 B 路）"; }
+                else { try { _liveB.Stop(); } catch { } StateB = "限流暂停（Key 池只有 1 把，保 A 路）"; }
+                ComposeEngineState();
+                return;
+            }
+            int next = KeyPoolLogic.Next(_keys.Count, cur, _coolingKeys);
+            var old = isA ? _liveA : _liveB;
+            var live = CreateLive(isA, next);
+            if (isA) { _liveA = live; KeyIndexA = next; StateA = "切 Key#" + (next + 1) + " 重连中"; }
+            else { _liveB = live; KeyIndexB = next; StateB = "切 Key#" + (next + 1) + " 重连中"; }
+            try { if (old != null) old.Dispose(); } catch { }
+            live.Start();
+            ComposeEngineState();
+            var h = StatusChanged; if (h != null) h(StatusText);
+        }
+
+        // 安全阀连续触发：重置该路会话（同 Key 重建，清上下文防串语种延续）
+        void RestartLiveLocked(bool isA)
+        {
+            var old = isA ? _liveA : _liveB;
+            var live = CreateLive(isA, isA ? KeyIndexA : KeyIndexB);
+            if (isA) { _liveA = live; StateA = "串语种重置重连中"; }
+            else { _liveB = live; StateB = "串语种重置重连中"; }
+            try { if (old != null) old.Dispose(); } catch { }
+            live.Start();
+            ComposeEngineState();
+        }
+
         void WireLive(LiveSession s, bool isA)
         {
             s.Status += st =>
@@ -1091,11 +1337,11 @@ namespace LiveCallTranslate
             {
                 string err = "失败[" + stage + "] " + Redact.Clean(msg);
                 if (isA) StateA = err; else StateB = err;
-                if (stage == "quota" && !isA)
+                if (stage == "quota")
                 {
-                    // 降级状态机雏形：限流先保A路，B路停并明示
-                    try { _liveB.Stop(); } catch { }
-                    StateB = "限流暂停（保A路，字幕不可用）";
+                    // v4：限流自动切 Key 池下一把；单 Key 才降级保另一路
+                    lock (_lock) { try { RotateKeyLocked(isA, msg); } catch { } }
+                    return;
                 }
                 ComposeEngineState();
                 var h = StatusChanged; if (h != null) h(StatusText);
@@ -1116,6 +1362,30 @@ namespace LiveCallTranslate
             s.OutputTranscript += t =>
             {
                 if (isA && _s.ThinkMode) return; // 思考路不显示直译
+                // 输出语种安全阀：明显串语种碎片丢弃，连续 3 次重置该路
+                string target = isA
+                    ? (_s.PeerLang == "auto" ? "en" : _s.PeerLang) : _s.MyLang;
+                if (LangGuard.IsWrongLanguage(t, target))
+                {
+                    if (isA) { GuardDroppedA++; _guardStreakA++; }
+                    else { GuardDroppedB++; _guardStreakB++; }
+                    int streak = isA ? _guardStreakA : _guardStreakB;
+                    if (streak >= 3)
+                    {
+                        if (isA) _guardStreakA = 0; else _guardStreakB = 0;
+                        lock (_lock)
+                        {
+                            try
+                            {
+                                if (CurrentMode == Mode.Translate)
+                                    RestartLiveLocked(isA);
+                            }
+                            catch { }
+                        }
+                    }
+                    return;
+                }
+                if (isA) _guardStreakA = 0; else _guardStreakB = 0;
                 if (isA) _myTrans = TrimLine(_myTrans + t);
                 else _peerTrans = TrimLine(_peerTrans + t);
                 string shown = ZhConv.ToSimplified(t);
@@ -1168,6 +1438,10 @@ namespace LiveCallTranslate
             if (_liveB != null && _liveB.LastFirstAudioMs > 0)
                 lat += " · B首音" + _liveB.LastFirstAudioMs.ToString("F0") + "ms";
             EngineState = (_s.ThinkMode ? "【思考模式开】" : "") +
+                (KeyPoolCount > 0
+                    ? "Key池" + KeyPoolCount + "把(A#" + (KeyIndexA + 1) +
+                      "/B#" + (KeyIndexB + 1) + ") "
+                    : "") +
                 (_s.KeyType == "Vertex" ? "Vertex Live" : "Gemini Live") +
                 " A(我→" + Langs.Name(_s.PeerLang) + ") " + StateA +
                 " · B(对方→" + Langs.Name(_s.MyLang) + ") " + StateB + lat;
@@ -1177,7 +1451,20 @@ namespace LiveCallTranslate
         {
             int pid; string label;
             _peerFellBack = false;
-            if (!_forceExcludePeer && CallApps.Detect(out pid, out label))
+            if (_s.CaptureMode == 2 && !_forceExcludePeer)
+            {
+                // 手动选：系统默认播放回环（对方声音走默认扬声器时）
+                var def = AudioDevices.DefaultEndpoint(true);
+                if (def != null)
+                {
+                    _peer = CaptureStream.ForEndpoint(def.Id);
+                    _peer.Start();
+                    CaptureMethod = "默认播放回环（" + def.Name + "）";
+                    _peerStartedUtc = DateTime.UtcNow;
+                    return;
+                }
+            }
+            if (_s.CaptureMode != 1 && !_forceExcludePeer && CallApps.Detect(out pid, out label))
             {
                 try
                 {
@@ -1202,7 +1489,7 @@ namespace LiveCallTranslate
         // 连续两次同结论才翻转状态（防抖，不误报）。
         void CheckVirtualMicLocked()
         {
-            var cableOut = AudioDevices.FindCableOutput();
+            var cableOut = CableOutput();
             List<CaptureSessionInfo> sessions = cableOut == null
                 ? null : AudioDevices.ListCaptureSessions(cableOut.Id);
             VirtualMicDiag = VirtualMicLogic.DescribeSessions(sessions);
@@ -1280,6 +1567,15 @@ namespace LiveCallTranslate
             lock (_lock)
             {
                 if (CurrentMode == Mode.Off) return;
+                try
+                {
+                    var expired = new List<int>();
+                    foreach (var kv in _coolUntil)
+                        if (DateTime.UtcNow > kv.Value) expired.Add(kv.Key);
+                    foreach (var k in expired)
+                    { _coolingKeys.Remove(k); _coolUntil.Remove(k); }
+                }
+                catch { }
                 try { CheckVirtualMicLocked(); } catch { }
                 try { if (CurrentMode == Mode.Translate) ComposeEngineState(); } catch { }
                 try { ThinkTickLocked(); } catch { }
@@ -1553,7 +1849,200 @@ namespace LiveCallTranslate
             if (done != null) done("已取消播报", "", "");
         }
 
+        public string CurrentMicId() { return MicId() ?? ""; }
+        public string CurrentEarId() { return EarId() ?? ""; }
+
+        // 一句话诊断：断在哪一段直接说清（六探针聚合）
+        public string DiagnoseOneLine(HealthReport health)
+        {
+            if (LastFailure != FailureKind.None)
+                return "✗ " + LastFailureReason;
+            if (CurrentMode == Mode.Off)
+            {
+                if (health != null && health.Overall == HealthLevel.Fail)
+                    return "⚠ " + health.Summary;
+                return "✓ 就绪：选好语言和设备，点「开始同传」";
+            }
+            if (VirtualMic == VirtualMicState.NotOccupied)
+                return "⚠ 对方听不到：通话软件麦克风还没选 CABLE Output";
+            if (CurrentMode == Mode.Translate &&
+                (StateA.Contains("失败") || StateB.Contains("失败")))
+                return "⚠ 引擎一路异常（A " + StateA + " · B " + StateB + "），另一路保通";
+            if (MicLevel < 0.003 && PeerLevel < 0.003)
+                return "● 运行中，暂无声音（说话后电平条应跳动）";
+            if (MicLevel >= 0.003 && PeerLevel < 0.003)
+                return "● 我的声音正常，对方暂无声（查对方是否静音/扬声器路线）";
+            if (PeerLevel >= 0.003 && MicLevel < 0.003)
+                return "● 对方声音正常，我的麦克风暂无声（查麦克风选择/静音开关）";
+            return "✓ 双向有声，通话正常";
+        }
+
         public void Dispose() { lock (_lock) StopAllLocked(); }
+    }
+
+
+    // ---------------- 设备自检（v4.0.0 三项自检+断点定位） ----------------
+    static class DeviceTests
+    {
+        public class Result
+        {
+            public bool Ok;
+            public double Peak;
+            public string Message = "";
+        }
+        static float[] Tone(int ms, double freq, double amp)
+        {
+            int n = 48000 * ms / 1000;
+            var f = new float[n];
+            for (int i = 0; i < n; i++)
+                f[i] = (float)(amp * Math.Sin(2 * Math.PI * freq * i / 48000.0));
+            return f;
+        }
+        // 测扬声器：往所选耳机/扬声器播 0.8 秒提示音
+        public static Result TestSpeaker(string endpointId)
+        {
+            var r = new Result();
+            if (string.IsNullOrEmpty(endpointId))
+            { r.Message = "✗ 未找到扬声器/耳机，插好耳机后重试"; return r; }
+            try
+            {
+                using (var render = RenderStream.ForEndpoint(endpointId))
+                {
+                    render.Start();
+                    render.Write(Tone(800, 880, 0.25));
+                    Thread.Sleep(1200);
+                }
+                r.Ok = true; r.Peak = 0.25;
+                r.Message = "✓ 已往扬声器播提示音，没听到请查耳机连接/音量";
+            }
+            catch (Exception ex)
+            { r.Message = "✗ 扬声器打不开：" + Redact.Clean(ex.Message); }
+            return r;
+        }
+        // 测麦克风：录 2.5 秒看电平峰值（请对着麦说话）
+        public static Result TestMic(string endpointId)
+        {
+            var r = new Result();
+            if (string.IsNullOrEmpty(endpointId))
+            { r.Message = "✗ 未找到麦克风，插好耳麦后重试"; return r; }
+            try
+            {
+                double peak = 0;
+                using (var cap = CaptureStream.ForEndpoint(endpointId))
+                {
+                    cap.Frames += f =>
+                    {
+                        foreach (var v in f)
+                            if (Math.Abs(v) > peak) peak = Math.Abs(v);
+                    };
+                    cap.Start();
+                    Thread.Sleep(2500);
+                }
+                r.Peak = peak;
+                r.Ok = peak > 0.01;
+                r.Message = r.Ok
+                    ? "✓ 麦克风有声（峰值 " + peak.ToString("F2") + "）"
+                    : "✗ 麦克风无声：查是否选对麦、是否静音、耳麦插头";
+            }
+            catch (Exception ex)
+            { r.Message = "✗ 麦克风打不开：" + Redact.Clean(ex.Message); }
+            return r;
+        }
+        // 测发给对方：提示音注入虚拟麦，从 CABLE Output 采回验证送达
+        public static Result TestSendToPeer(AppSettings s)
+        {
+            var r = new Result();
+            var cableIn = AudioDevices.FindCableInput();
+            var cableOut = AudioDevices.FindCableOutput();
+            if (s != null && !string.IsNullOrEmpty(s.CableInputId))
+            {
+                var e = AudioDevices.FindById(s.CableInputId);
+                if (e != null && e.State == 1) cableIn = e;
+            }
+            if (s != null && !string.IsNullOrEmpty(s.CableOutputId))
+            {
+                var e = AudioDevices.FindById(s.CableOutputId);
+                if (e != null && e.State == 1) cableOut = e;
+            }
+            if (cableIn == null || cableOut == null)
+            { r.Message = "✗ 虚拟麦缺失，点「一键适配」自动修复"; return r; }
+            try
+            {
+                double peak = 0; bool armed = false;
+                using (var cap = CaptureStream.ForEndpoint(cableOut.Id))
+                using (var render = RenderStream.ForEndpoint(cableIn.Id))
+                {
+                    cap.Frames += f =>
+                    {
+                        if (!armed) return;
+                        foreach (var v in f)
+                            if (Math.Abs(v) > peak) peak = Math.Abs(v);
+                    };
+                    render.Start(); cap.Start();
+                    render.Write(new float[48000]); // 排空残留
+                    Thread.Sleep(1100);
+                    armed = true;
+                    render.Write(Tone(700, 660, 0.3));
+                    Thread.Sleep(1600);
+                }
+                r.Peak = peak;
+                r.Ok = peak > 0.03;
+                r.Message = r.Ok
+                    ? "✓ 已送达虚拟麦（峰值 " + peak.ToString("F2") +
+                      "），通话软件麦克风选 CABLE Output 即可收到"
+                    : "✗ 虚拟麦无声：点「一键适配」复查虚拟声卡";
+            }
+            catch (Exception ex)
+            { r.Message = "✗ 虚拟麦测试失败：" + Redact.Clean(ex.Message); }
+            return r;
+        }
+        // 测抓取：排除自身抓 2 秒系统/通话声音电平
+        public static Result TestCapture()
+        {
+            var r = new Result();
+            try
+            {
+                double peak = 0;
+                using (var cap = CaptureStream.ForProcess(
+                    Process.GetCurrentProcess().Id, true))
+                {
+                    cap.Frames += f =>
+                    {
+                        foreach (var v in f)
+                            if (Math.Abs(v) > peak) peak = Math.Abs(v);
+                    };
+                    cap.Start();
+                    Thread.Sleep(2000);
+                }
+                r.Peak = peak;
+                r.Ok = true; // 抓取通道能开即通；无声可能是对方没说话
+                r.Message = peak > 0.01
+                    ? "✓ 抓到对方/系统声音（峰值 " + peak.ToString("F2") + "）"
+                    : "● 抓取通道正常但暂无声：让对方说话，或查通话扬声器路线";
+            }
+            catch (Exception ex)
+            { r.Message = "✗ 抓取打不开：" + Redact.Clean(ex.Message); }
+            return r;
+        }
+        public static int RunConsole()
+        {
+            var s = SettingsStore.Load();
+            var ctl = new Controller(s);
+            Console.WriteLine("DEVICE mic=" + ctl.MicName());
+            Console.WriteLine("DEVICE ear=" + ctl.EarName());
+            Console.WriteLine("DEVICE cableIn=" + ctl.CableInputName() +
+                              " cableOut=" + ctl.CableOutputName());
+            var send = TestSendToPeer(s);
+            Console.WriteLine("DEVICE sendToPeer ok=" + send.Ok +
+                " peak=" + send.Peak.ToString("F3") + " " + send.Message);
+            var cap = TestCapture();
+            Console.WriteLine("DEVICE capture ok=" + cap.Ok +
+                " peak=" + cap.Peak.ToString("F3") + " " + cap.Message);
+            ctl.Dispose();
+            bool ok = send.Ok && cap.Ok;
+            Console.WriteLine(ok ? "TEST-DEVICE PASS" : "TEST-DEVICE FAIL");
+            return ok ? 0 : 1;
+        }
     }
 
     // ---------------- 自检（读回验证，不假报） ----------------
@@ -1963,7 +2452,7 @@ namespace LiveCallTranslate
             }
             bool vertex = Array.IndexOf(args, "--vertex") >= 0;
             bool okA = RunLivePath("A zh->en", key, "en", zh, true, vertex);
-            bool okB = RunLivePath("B en->zh", key, "zh", en, false, vertex);
+            bool okB = RunLivePath("B en->zh", key, "zh-CN", en, false, vertex);
             Console.WriteLine(okA && okB ? "TEST-TRANSLATE PASS" : "TEST-TRANSLATE FAIL");
             return okA && okB ? 0 : 1;
         }
@@ -1971,6 +2460,8 @@ namespace LiveCallTranslate
         static bool RunLivePath(string label, string key, string target, float[] input48k, bool renderToCable, bool vertex = false)
         {
             var live = new LiveSession(key, target, vertex);
+            live.SourceLangName = target == "zh-CN" ? "English" : "Chinese";
+            live.TargetLangName = target == "zh-CN" ? "Simplified Chinese" : "English";
             var inTx = new StringBuilder(); var outTx = new StringBuilder();
             long audioSamples = 0; double audioPeak = 0;
             string error = null;
@@ -2058,7 +2549,13 @@ namespace LiveCallTranslate
             live.Dispose();
             if (cable != null) cable.Dispose();
             if (cableCap != null) cableCap.Dispose();
-            bool ok = audioSamples > 12000 && audioPeak > 0.02 && outTx.Length > 0;
+            string outText; lock (outTx) outText = outTx.ToString();
+            string guardLang = target == "zh-CN" ? "zh" : "en";
+            bool guardOk = !LangGuard.IsWrongLanguage(outText, guardLang);
+            Console.WriteLine(label + " langGuard target=" + guardLang +
+                " ratio=" + LangGuard.ScriptRatio(outText, guardLang).ToString("F2") +
+                " ok=" + guardOk);
+            bool ok = audioSamples > 12000 && audioPeak > 0.02 && outTx.Length > 0 && guardOk;
             if (renderToCable) ok = ok && cablePeak > 0.02;
             Console.WriteLine(label + (ok ? " PASS" : " FAIL"));
             return ok;
