@@ -1,4 +1,4 @@
-// 声桥同传 VoiceBridge v4.0.0（原通话同传 LiveCallTranslate 更名；全部自有代码）
+// 声桥同传 VoiceBridge v4.0.1（原通话同传 LiveCallTranslate 更名；全部自有代码）
 // 同声传译通话软件：Teams / WhatsApp / Telegram（软件版与网页版）。
 // 正常模式：软件内直通（麦→虚拟麦，对方进程抓声→耳机）
 // 翻译模式：Gemini Live 双会话（A 中→英→虚拟麦，B 对方→中文字幕+语音→耳机）
@@ -17,14 +17,14 @@ using System.Reflection;
 [assembly: AssemblyTitle("声桥同传 VoiceBridge")]
 [assembly: AssemblyProduct("VoiceBridge")]
 [assembly: AssemblyDescription("Simultaneous interpretation for Teams/WhatsApp/Telegram calls")]
-[assembly: AssemblyVersion("4.0.0.0")]
-[assembly: AssemblyFileVersion("4.0.0.0")]
+[assembly: AssemblyVersion("4.0.1.0")]
+[assembly: AssemblyFileVersion("4.0.1.0")]
 
 namespace LiveCallTranslate
 {
     static class Program
     {
-        public const string Version = "4.0.0";
+        public const string Version = "4.0.1";
         public const string AppName = "声桥同传";
         public const string UpdateUrl = "https://github.com/softova/VoiceBridge/releases";
 
@@ -255,6 +255,8 @@ namespace LiveCallTranslate
                 return HistorySelfTest.Run();
             if (args.Length > 0 && args[0] == "--test-mix-logic")
                 return Acceptance.TestMixLogic();
+            if (args.Length > 0 && args[0] == "--test-setup-json")
+                return Acceptance.TestSetupJson();
             if (args.Length > 0 && args[0] == "--test-glossary-setup")
                 return Acceptance.TestGlossarySetup();
             if (args.Length > 0 && args[0] == "--test-glossary-setup-stdin")
@@ -768,6 +770,28 @@ namespace LiveCallTranslate
         {
             return code == "zh" ? "zh-CN" : (code ?? "en");
         }
+        // v4.0.1 转写语种提示 BCP-47 码（inputAudioTranscription.languageCodes）
+        public static string Bcp47(string code)
+        {
+            switch (code)
+            {
+                case "zh": return "zh-CN";
+                case "en": return "en-US";
+                case "fr": return "fr-FR";
+                case "it": return "it-IT";
+                case "es": return "es-ES";
+                case "de": return "de-DE";
+                case "ja": return "ja-JP";
+                case "ko": return "ko-KR";
+                case "ru": return "ru-RU";
+                case "pt": return "pt-PT";
+                case "ar": return "ar-EG";
+                case "hi": return "hi-IN";
+                case "vi": return "vi-VN";
+                case "th": return "th-TH";
+                default: return null; // auto/未知不带提示
+            }
+        }
         public static string Name(string code)
         {
             if (code == "auto") return "自动检测";
@@ -1273,6 +1297,7 @@ namespace LiveCallTranslate
                 Langs.CodeForLive(target), vertex);
             live.SourceLangName = Langs.Name(source);
             live.TargetLangName = Langs.Name(target);
+            live.SourceLangCode = Langs.Bcp47(source) ?? "";
             if (_glossary != null && _glossary.Count > 0 &&
                 (isA || _s.GlossaryBidirectional))
                 live.SystemInstruction = GlossaryStore.BuildInstruction(
@@ -1400,10 +1425,10 @@ namespace LiveCallTranslate
                 if (isA)
                 {
                     if (_s.ThinkMode) return; // 思考路抑制直译音频，只播助手回答
-                    // 句首舒适噪声防通话软件降噪吞首字
+                    // 句首舒适噪声防通话软件降噪吞首字（v4.0.1 60->30ms 降延迟）
                     if ((DateTime.UtcNow - _lastAudioToCableUtc).TotalSeconds > 1.0)
                     {
-                        var noise = AudioUtil.ComfortNoise(60, 48000);
+                        var noise = AudioUtil.ComfortNoise(30, 48000);
                         var merged = new float[noise.Length + a48.Length];
                         Array.Copy(noise, merged, noise.Length);
                         Array.Copy(a48, 0, merged, noise.Length, a48.Length);
@@ -1432,19 +1457,24 @@ namespace LiveCallTranslate
         }
         void ComposeEngineState()
         {
+            // v4.0.1 实测首音延迟前置显示（诊断栏省略号不截）：数值为
+            // 停顿/说完后到首个译音的等待（说中已出译音时接近 0）。
             string lat = "";
-            if (_liveA != null && _liveA.LastFirstAudioMs > 0)
-                lat += " · A首音" + _liveA.LastFirstAudioMs.ToString("F0") + "ms";
-            if (_liveB != null && _liveB.LastFirstAudioMs > 0)
-                lat += " · B首音" + _liveB.LastFirstAudioMs.ToString("F0") + "ms";
-            EngineState = (_s.ThinkMode ? "【思考模式开】" : "") +
+            if (_liveA != null && _liveA.LastPostSpeechFirstAudioMs >= 0)
+                lat += "A停顿后首音" +
+                    _liveA.LastPostSpeechFirstAudioMs.ToString("F0") + "ms ";
+            if (_liveB != null && _liveB.LastPostSpeechFirstAudioMs >= 0)
+                lat += "B停顿后首音" +
+                    _liveB.LastPostSpeechFirstAudioMs.ToString("F0") + "ms ";
+            if (lat.Length > 0) lat += "· ";
+            EngineState = (_s.ThinkMode ? "【思考模式开】" : "") + lat +
                 (KeyPoolCount > 0
                     ? "Key池" + KeyPoolCount + "把(A#" + (KeyIndexA + 1) +
                       "/B#" + (KeyIndexB + 1) + ") "
                     : "") +
                 (_s.KeyType == "Vertex" ? "Vertex Live" : "Gemini Live") +
                 " A(我→" + Langs.Name(_s.PeerLang) + ") " + StateA +
-                " · B(对方→" + Langs.Name(_s.MyLang) + ") " + StateB + lat;
+                " · B(对方→" + Langs.Name(_s.MyLang) + ") " + StateB;
         }
 
         void StartPeerCaptureLocked()
@@ -2275,6 +2305,39 @@ namespace LiveCallTranslate
             return Math.Sqrt(Math.Max(0, power)) * 2.0 / n; // 近似幅值
         }
 
+        // v4.0.1 setup JSON 纯逻辑：VAD 极速档/languageCodes 字段与降级形态
+        public static int TestSetupJson()
+        {
+            string full = LiveSession.BuildSetupJson("gemini-4-live-translate",
+                "en", null, "lock", true, "zh-CN", 400);
+            string noVad = LiveSession.BuildSetupJson("gemini-4-live-translate",
+                "en", null, "lock", true, "zh-CN", 0);
+            string bare = LiveSession.BuildSetupJson("gemini-4-live-translate",
+                "zh-CN", null, null, false, null, 0);
+            bool ok = full.Contains("\"realtimeInputConfig\"") &&
+                full.Contains("\"silenceDurationMs\":400") &&
+                full.Contains("\"endOfSpeechSensitivity\":\"END_SENSITIVITY_HIGH\"") &&
+                full.Contains("\"startOfSpeechSensitivity\":\"START_SENSITIVITY_LOW\"") &&
+                full.Contains("\"prefixPaddingMs\":100") &&
+                full.Contains("\"inputAudioTranscription\":{\"languageCodes\":[\"zh-CN\"]}") &&
+                full.Contains("\"outputAudioTranscription\":{\"languageCodes\":[\"en\"]}") &&
+                !noVad.Contains("realtimeInputConfig") &&
+                noVad.Contains("languageCodes") &&
+                !bare.Contains("languageCodes") &&
+                !bare.Contains("temperature") &&
+                bare.Contains("\"inputAudioTranscription\":{}");
+            // JSON 可解析
+            try
+            {
+                new System.Web.Script.Serialization.JavaScriptSerializer()
+                    .DeserializeObject(full);
+            }
+            catch { ok = false; }
+            Console.WriteLine("SETUP-JSON full=" + full);
+            Console.WriteLine(ok ? "TEST-SETUP-JSON PASS" : "TEST-SETUP-JSON FAIL");
+            return ok ? 0 : 1;
+        }
+
         // 术语注入实测：用本机已保存 Key（不出机、不回显）带 systemInstruction
         // 做双向 setup 握手；失败时再做无注入基线，区分注入被拒与网络/Key 问题。
         public static int TestGlossarySetup()
@@ -2451,22 +2514,49 @@ namespace LiveCallTranslate
                 return 2;
             }
             bool vertex = Array.IndexOf(args, "--vertex") >= 0;
-            bool okA = RunLivePath("A zh->en", key, "en", zh, true, vertex);
-            bool okB = RunLivePath("B en->zh", key, "zh-CN", en, false, vertex);
+            // v4.0.1 延迟扫档：--vad-ms N（0=不带VAD字段对照，缺省=产品默认）
+            int vadMs = -1;
+            for (int i = 0; i + 1 < args.Length; i++)
+                if (args[i] == "--vad-ms") int.TryParse(args[i + 1], out vadMs);
+            Console.WriteLine("vadMs=" + (vadMs < 0 ? "default" : vadMs.ToString()));
+            bool okA = RunLivePath("A zh->en", key, "en", zh, true, vertex, vadMs);
+            bool okB = RunLivePath("B en->zh", key, "zh-CN", en, false, vertex, vadMs);
             Console.WriteLine(okA && okB ? "TEST-TRANSLATE PASS" : "TEST-TRANSLATE FAIL");
             return okA && okB ? 0 : 1;
         }
 
-        static bool RunLivePath(string label, string key, string target, float[] input48k, bool renderToCable, bool vertex = false)
+        static bool RunLivePath(string label, string key, string target, float[] input48k, bool renderToCable, bool vertex = false, int vadMs = -1)
         {
             var live = new LiveSession(key, target, vertex);
             live.SourceLangName = target == "zh-CN" ? "English" : "Chinese";
             live.TargetLangName = target == "zh-CN" ? "Simplified Chinese" : "English";
+            live.SourceLangCode = target == "zh-CN" ? "en-US" : "zh-CN";
+            if (vadMs == 0) live.VadEnabled = false;
+            else if (vadMs > 0) live.SilenceDurationMs = vadMs;
             var inTx = new StringBuilder(); var outTx = new StringBuilder();
             long audioSamples = 0; double audioPeak = 0;
             string error = null;
             var sw = Stopwatch.StartNew();
             double firstAudioMs = -1, firstTxMs = -1;
+            double lastAudioMs = -1, lastOutTxMs = -1, turnCompleteMs = -1;
+            // 输入语音段（20ms 窗峰值/RMS 阈值与引擎内首音计时一致）
+            double speechStartMs = -1, speechEndMs2 = -1;
+            for (int off = 0; off < input48k.Length; off += 960)
+            {
+                int n = Math.Min(960, input48k.Length - off);
+                double peak = 0, sum = 0;
+                for (int i = 0; i < n; i++)
+                {
+                    double v = input48k[off + i];
+                    if (Math.Abs(v) > peak) peak = Math.Abs(v);
+                    sum += v * v;
+                }
+                if (peak > 0.02 && Math.Sqrt(sum / n) > 0.005)
+                {
+                    if (speechStartMs < 0) speechStartMs = off * 1000.0 / 48000.0;
+                    speechEndMs2 = (off + n) * 1000.0 / 48000.0;
+                }
+            }
             RenderStream cable = null; CaptureStream cableCap = null;
             double cablePeak = 0;
             if (renderToCable)
@@ -2490,10 +2580,20 @@ namespace LiveCallTranslate
                 if (firstTxMs < 0) firstTxMs = sw.Elapsed.TotalMilliseconds;
                 lock (inTx) inTx.Append(t);
             };
-            live.OutputTranscript += t => { lock (outTx) outTx.Append(t); };
+            live.OutputTranscript += t =>
+            {
+                lastOutTxMs = sw.Elapsed.TotalMilliseconds;
+                lock (outTx) outTx.Append(t);
+            };
+            live.TurnComplete += () =>
+            {
+                if (turnCompleteMs < 0)
+                    turnCompleteMs = sw.Elapsed.TotalMilliseconds;
+            };
             live.Audio24k += a =>
             {
                 if (firstAudioMs < 0) firstAudioMs = sw.Elapsed.TotalMilliseconds;
+                lastAudioMs = sw.Elapsed.TotalMilliseconds;
                 audioSamples += a.Length;
                 foreach (var v in a) if (Math.Abs(v) > audioPeak) audioPeak = Math.Abs(v);
                 if (cable != null)
@@ -2528,17 +2628,28 @@ namespace LiveCallTranslate
                 int wait = (int)(dueMs - sw.Elapsed.TotalMilliseconds);
                 if (wait > 1) Thread.Sleep(wait);
             }
-            double speechEndMs = sw.Elapsed.TotalMilliseconds;
-            // 等译音收尾（最多15秒，静音流由会话内部保活）
-            for (int i = 0; i < 150; i++)
+            double feedEndMs = sw.Elapsed.TotalMilliseconds;
+            // 等译音收尾：turnComplete 后再等 0.8s，或尾音静默 3s，最多 20s
+            for (int i = 0; i < 200; i++)
             {
                 Thread.Sleep(100);
-                if (audioSamples > 24000 && sw.Elapsed.TotalMilliseconds - speechEndMs > 4000)
-                    break;
+                double now = sw.Elapsed.TotalMilliseconds;
+                if (turnCompleteMs > 0 && now - turnCompleteMs > 800) break;
+                if (audioSamples > 24000 && lastAudioMs > 0 &&
+                    now - lastAudioMs > 3000 && now - feedEndMs > 3000) break;
             }
             Thread.Sleep(800); // 让虚拟线尾音被采到
             Console.WriteLine(label + " firstTxMs=" + firstTxMs.ToString("F0") +
                 " firstAudioMs=" + firstAudioMs.ToString("F0") +
+                " speechStartMs=" + speechStartMs.ToString("F0") +
+                " speechEndMs=" + speechEndMs2.ToString("F0") +
+                " waitAfterSpeechMs=" + (firstAudioMs - speechEndMs2).ToString("F0") +
+                " lastAudioMs=" + lastAudioMs.ToString("F0") +
+                " tailWaitMs=" + (lastAudioMs - speechEndMs2).ToString("F0") +
+                " lastOutTxMs=" + lastOutTxMs.ToString("F0") +
+                " turnCompleteMs=" + turnCompleteMs.ToString("F0") +
+                " setupStage=" + live.SetupStage +
+                " vadActive=" + live.VadActive +
                 " audioSec=" + (audioSamples / 24000.0).ToString("F2") +
                 " audioBytesRaw=" + live.AudioBytesReceived +
                 " audioPeak=" + audioPeak.ToString("F3") +
