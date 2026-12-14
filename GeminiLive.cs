@@ -58,7 +58,7 @@ namespace LiveCallTranslate
         // word tails / reverb are not chopped.
         private const float SilencePeak = 0.008f;
         private const float SilenceRms = 0.0015f;
-        private const int HangoverSamples24k = 3600;        // 150 ms @ 24 kHz
+        private const int HangoverSamples24k = 1200;        // 50 ms @ 24 kHz (v4.0.1: 150->50, less queued silence before next clause)
 
         // Input speech detection for first-audio latency measurement.
         private const float SpeechPeak = 0.02f;
@@ -88,7 +88,17 @@ namespace LiveCallTranslate
         // 四重约束（只翻译/语种死锁/异语种静默/不回答），防串语种。
         public string SourceLangName = "";
         public string TargetLangName = "";
-        private volatile int _instructionStage; // 0全量 1仅锁语种 2无注入
+        // v4.0.1 延迟优化：源语种 BCP-47 码（inputAudioTranscription.languageCodes，
+        // Start 前设置，空=不带）；VAD 极速档静音判定（默认 400ms，老师架构
+        // 350-450ms 档；VadEnabled=false 或 SilenceDurationMs<=0 时不带该字段）。
+        public string SourceLangCode = "";
+        public bool VadEnabled = true;
+        public int SilenceDurationMs = 400;
+        // setup 降级阶梯（被拒逐级去掉可疑字段立即重试，绝不断会话）：
+        // 0全量 1去VAD 2去VAD+语种码 3仅锁语种注入 4无注入无温度
+        private volatile int _setupStage;
+        public int SetupStage { get { return _setupStage; } }
+        public bool VadActive { get { return VadEnabled && SilenceDurationMs > 0 && _setupStage < 1; } }
         private volatile bool _instructionDropped;
         public bool InstructionDropped { get { return _instructionDropped; } }
 
@@ -103,6 +113,8 @@ namespace LiveCallTranslate
         /// <summary>(stage, message); stage: connect/setup/send/recv/quota.
         /// The message never contains the API key.</summary>
         public event Action<string, string> Error;
+        /// <summary>Server signalled turnComplete (utterance fully flushed).</summary>
+        public event Action TurnComplete;
 
         private volatile bool _running;
         private volatile bool _ready;
@@ -111,6 +123,7 @@ namespace LiveCallTranslate
         private int _generation;                            // Interlocked
         private long _audioBytesReceived;                   // Interlocked
         private double _lastFirstAudioMs = -1;              // Interlocked.Exchange
+        private double _lastPostSpeechFirstAudioMs = -1;    // Interlocked.Exchange
 
         private readonly object _stateLock = new object();
         private CancellationTokenSource _cts;
@@ -159,6 +172,15 @@ namespace LiveCallTranslate
             get { return Interlocked.CompareExchange(ref _lastFirstAudioMs, 0, 0); }
         }
 
+        /// <summary>Milliseconds from the last speech input packet before the
+        /// first output audio of the most recent utterance to that audio
+        /// (the wait after pausing/finishing), or -1 if not measured yet.
+        /// Near zero when the translation starts while still speaking.</summary>
+        public double LastPostSpeechFirstAudioMs
+        {
+            get { return Interlocked.CompareExchange(ref _lastPostSpeechFirstAudioMs, 0, 0); }
+        }
+
         // ------------------------------------------------------------ public
 
         /// <summary>Start connecting in the background. No-op if already running.</summary>
@@ -176,6 +198,8 @@ namespace LiveCallTranslate
                 cts = new CancellationTokenSource();
                 _cts = cts;
             }
+            _setupStage = 0;
+            _instructionDropped = false;
             ClearQueue();
             lock (_accLock) { _accCount = 0; _phase = 0; _phaseSum = 0f; }
             lock (_latencyLock)
@@ -280,18 +304,22 @@ namespace LiveCallTranslate
                     if (!IsCurrent(gen) || ct.IsCancellationRequested) return;
                     if (result.ReachedReady) failures = 0;
 
-                    // 注入被拒分级兜底：全量(锁语种+术语)->仅锁语种->无注入，
-                    // 每级立即重试不计失败，保会话不断、锁语种尽量保留。
+                    // setup 被拒分级兜底（v4.0.1 含 VAD/语种码）：全量->去VAD->
+                    // 去语种码->仅锁语种->无注入无温度，每级立即重试不计失败，
+                    // 保会话不断、锁语种与低延迟尽量保留。鉴权/配额类拒绝不爬梯。
                     if (!result.ReachedReady && result.Stage == "setup" &&
-                        _instructionStage < 2 &&
-                        !string.IsNullOrEmpty(EffectiveInstruction()))
+                        _setupStage < 4 && !IsAuthText(result.Message))
                     {
-                        _instructionStage++;
-                        _instructionDropped = _instructionStage >= 2;
-                        FireErrorIfCurrent(gen, "setup",
-                            _instructionStage == 1
-                                ? "术语注入被服务器拒绝，已保留锁语种重试（翻译不受影响）"
-                                : "注入被服务器拒绝，已去掉注入重试（翻译不受影响）");
+                        _setupStage++;
+                        _instructionDropped = _setupStage >= 4;
+                        string[] notes = {
+                            "",
+                            "极速静音判定被服务器拒绝，已去掉该字段重试（翻译不受影响）",
+                            "语种提示被服务器拒绝，已去掉该字段重试（翻译不受影响）",
+                            "术语注入被服务器拒绝，已保留锁语种重试（翻译不受影响）",
+                            "注入被服务器拒绝，已去掉注入重试（翻译不受影响）"
+                        };
+                        FireErrorIfCurrent(gen, "setup", notes[_setupStage]);
                         continue;
                     }
                     if (result.Fatal)
@@ -361,7 +389,9 @@ namespace LiveCallTranslate
                 await ws.ConnectAsync(new Uri(EndpointUrl), ct).ConfigureAwait(false);
 
                 string setup = BuildSetupJson(ModelName, _targetLangCode, _resumeHandle,
-                    EffectiveInstruction(), _instructionStage < 2);
+                    EffectiveInstruction(), _setupStage < 4,
+                    _setupStage < 2 ? SourceLangCode : null,
+                    VadActive ? SilenceDurationMs : 0);
                 await SendTextAsync(ws, setup, connCts.Token).ConfigureAwait(false);
 
                 await ReceiveLoopAsync(ws, gen, connCts.Token, result, () =>
@@ -613,6 +643,8 @@ namespace LiveCallTranslate
             if (sc.TryGetValue("turnComplete", out tc) && tc is bool && (bool)tc)
             {
                 lock (_latencyLock) { _awaitingFirstAudio = false; }
+                Action h = TurnComplete;
+                if (h != null) { try { h(); } catch { } }
             }
         }
 
@@ -720,6 +752,17 @@ namespace LiveCallTranslate
             result.Message = message;
         }
 
+        private static bool IsAuthText(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return false;
+            return text.IndexOf("401", StringComparison.Ordinal) >= 0 ||
+                   text.IndexOf("403", StringComparison.Ordinal) >= 0 ||
+                   text.IndexOf("API_KEY_INVALID", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   text.IndexOf("API key not valid", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   text.IndexOf("PERMISSION_DENIED", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   text.IndexOf("UNAUTHENTICATED", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
         private static bool IsQuotaText(string text)
         {
             if (string.IsNullOrEmpty(text)) return false;
@@ -767,6 +810,12 @@ namespace LiveCallTranslate
                 _awaitingFirstAudio = false;
                 double ms = (now - _utteranceStartTick) * 1000.0 / Stopwatch.Frequency;
                 Interlocked.Exchange(ref _lastFirstAudioMs, ms);
+                if (_lastSpeechInputTick != 0)
+                {
+                    double post = (now - _lastSpeechInputTick) * 1000.0 /
+                                  Stopwatch.Frequency;
+                    Interlocked.Exchange(ref _lastPostSpeechFirstAudioMs, post);
+                }
             }
         }
 
@@ -847,9 +896,9 @@ namespace LiveCallTranslate
 
         string EffectiveInstruction()
         {
-            if (_instructionStage >= 2) return null;
+            if (_setupStage >= 4) return null;
             string lockPart = BuildLockInstruction(SourceLangName, TargetLangName);
-            if (_instructionStage == 1) return lockPart;
+            if (_setupStage == 3) return lockPart;
             if (string.IsNullOrWhiteSpace(SystemInstruction)) return lockPart;
             if (string.IsNullOrEmpty(lockPart)) return SystemInstruction;
             return lockPart + " " + SystemInstruction.Trim();
@@ -885,6 +934,18 @@ namespace LiveCallTranslate
                                               string handle, string instruction,
                                               bool withTemperature)
         {
+            return BuildSetupJson(model, targetLang, handle, instruction,
+                                  withTemperature, null, 0);
+        }
+        // v4.0.1: sourceLangCode 非空时 inputAudioTranscription 带 languageCodes
+        // （源语种提示，字幕更稳）；silenceMs>0 时带 realtimeInputConfig.
+        // automaticActivityDetection 极速档（静音判定 silenceMs、句尾高灵敏、
+        // 句首低灵敏防噪声/串音误触发、前置填充 100ms 防吞首字）。
+        internal static string BuildSetupJson(string model, string targetLang,
+                                              string handle, string instruction,
+                                              bool withTemperature,
+                                              string sourceLangCode, int silenceMs)
+        {
             string m = string.IsNullOrEmpty(model) ? "gemini-4-live-translate" : model.Trim();
             if (!m.StartsWith("models/", StringComparison.Ordinal) &&
                 !m.StartsWith("projects/", StringComparison.Ordinal) &&
@@ -898,6 +959,19 @@ namespace LiveCallTranslate
             string instr = string.IsNullOrWhiteSpace(instruction) ? ""
                 : ",\"systemInstruction\":{\"parts\":[{\"text\":\"" +
                   EscapeJson(instruction.Trim()) + "\"}]}";
+            string inTx = string.IsNullOrWhiteSpace(sourceLangCode) ? "{}"
+                : "{\"languageCodes\":[\"" + EscapeJson(sourceLangCode.Trim()) + "\"]}";
+            string outTx = string.IsNullOrWhiteSpace(sourceLangCode) ? "{}"
+                : "{\"languageCodes\":[\"" + EscapeJson(targetLang ?? "en") + "\"]}";
+            string vad = silenceMs > 0
+                ? "\"realtimeInputConfig\":{\"automaticActivityDetection\":{" +
+                    "\"disabled\":false," +
+                    "\"startOfSpeechSensitivity\":\"START_SENSITIVITY_LOW\"," +
+                    "\"endOfSpeechSensitivity\":\"END_SENSITIVITY_HIGH\"," +
+                    "\"prefixPaddingMs\":100," +
+                    "\"silenceDurationMs\":" +
+                    silenceMs.ToString(CultureInfo.InvariantCulture) + "}},"
+                : "";
             return "{\"setup\":{" +
                 "\"model\":\"" + EscapeJson(m) + "\"," +
                 "\"generationConfig\":{" +
@@ -906,8 +980,9 @@ namespace LiveCallTranslate
                     "\"translationConfig\":{" +
                         "\"targetLanguageCode\":\"" + EscapeJson(targetLang ?? "en") + "\"," +
                         "\"echoTargetLanguage\":false}}," +
-                "\"inputAudioTranscription\":{}," +
-                "\"outputAudioTranscription\":{}," +
+                vad +
+                "\"inputAudioTranscription\":" + inTx + "," +
+                "\"outputAudioTranscription\":" + outTx + "," +
                 "\"contextWindowCompression\":{" +
                     "\"triggerTokens\":50000,\"slidingWindow\":{\"targetTokens\":4000}}," +
                 "\"sessionResumption\":" + resumption + instr +
