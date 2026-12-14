@@ -49,7 +49,7 @@ namespace LiveCallTranslate
         private const int InputRate = 16000;
         private const int PacketSamples16k = 320;           // 20 ms @ 16 kHz（v1.2 延迟优化：原100ms）
         private const int MaxQueuedPackets = 250;           // 5 s of audio @20ms
-        private const int MaxReconnects = 3;
+        private const int MaxReconnects = 8;
         private const int ConnectTimeoutMs = 15000;
         private const int SetupTimeoutMs = 20000;
 
@@ -84,6 +84,11 @@ namespace LiveCallTranslate
         /// （官方文档支持术语表用途）。Start 前设置；setup 被拒时自动
         /// 去掉注入重试一次，绝不因术语断会话。</summary>
         public string SystemInstruction;
+        // v4.0.0 锁语种：源语种名/码（Start 前设置），与目标语种一起注入
+        // 四重约束（只翻译/语种死锁/异语种静默/不回答），防串语种。
+        public string SourceLangName = "";
+        public string TargetLangName = "";
+        private volatile int _instructionStage; // 0全量 1仅锁语种 2无注入
         private volatile bool _instructionDropped;
         public bool InstructionDropped { get { return _instructionDropped; } }
 
@@ -275,15 +280,18 @@ namespace LiveCallTranslate
                     if (!IsCurrent(gen) || ct.IsCancellationRequested) return;
                     if (result.ReachedReady) failures = 0;
 
-                    // 术语注入被拒兜底：setup 阶段失败且带注入时，去掉注入
-                    // 立即重试（不计失败次数），保会话不断。
+                    // 注入被拒分级兜底：全量(锁语种+术语)->仅锁语种->无注入，
+                    // 每级立即重试不计失败，保会话不断、锁语种尽量保留。
                     if (!result.ReachedReady && result.Stage == "setup" &&
-                        !_instructionDropped &&
-                        !string.IsNullOrEmpty(SystemInstruction))
+                        _instructionStage < 2 &&
+                        !string.IsNullOrEmpty(EffectiveInstruction()))
                     {
-                        _instructionDropped = true;
+                        _instructionStage++;
+                        _instructionDropped = _instructionStage >= 2;
                         FireErrorIfCurrent(gen, "setup",
-                            "术语注入被服务器拒绝，已自动去掉术语重试（翻译不受影响）");
+                            _instructionStage == 1
+                                ? "术语注入被服务器拒绝，已保留锁语种重试（翻译不受影响）"
+                                : "注入被服务器拒绝，已去掉注入重试（翻译不受影响）");
                         continue;
                     }
                     if (result.Fatal)
@@ -309,8 +317,10 @@ namespace LiveCallTranslate
                             "giving up after " + MaxReconnects + " reconnect attempts");
                         break;
                     }
-                    // Exponential backoff: 1 s, 2 s, 4 s.
-                    await DelayQuiet(1000 << (failures - 1), ct).ConfigureAwait(false);
+                    // Backoff 500ms->8s with jitter (teacher spec).
+                    int backoff = Math.Min(8000, 500 << Math.Min(4, failures - 1));
+                    backoff += new Random().Next(0, 250);
+                    await DelayQuiet(backoff, ct).ConfigureAwait(false);
                 }
             }
             catch (OperationCanceledException) { /* stopping */ }
@@ -351,7 +361,7 @@ namespace LiveCallTranslate
                 await ws.ConnectAsync(new Uri(EndpointUrl), ct).ConfigureAwait(false);
 
                 string setup = BuildSetupJson(ModelName, _targetLangCode, _resumeHandle,
-                    _instructionDropped ? null : SystemInstruction);
+                    EffectiveInstruction(), _instructionStage < 2);
                 await SendTextAsync(ws, setup, connCts.Token).ConfigureAwait(false);
 
                 await ReceiveLoopAsync(ws, gen, connCts.Token, result, () =>
@@ -835,6 +845,32 @@ namespace LiveCallTranslate
 
         // ------------------------------------------------------- wire format
 
+        string EffectiveInstruction()
+        {
+            if (_instructionStage >= 2) return null;
+            string lockPart = BuildLockInstruction(SourceLangName, TargetLangName);
+            if (_instructionStage == 1) return lockPart;
+            if (string.IsNullOrWhiteSpace(SystemInstruction)) return lockPart;
+            if (string.IsNullOrEmpty(lockPart)) return SystemInstruction;
+            return lockPart + " " + SystemInstruction.Trim();
+        }
+
+        // 锁语种四重约束（纯函数可单测）：角色死锁只翻译、目标语种死锁、
+        // 异语种/噪声静默、绝不回答问题或加说明。
+        public static string BuildLockInstruction(string sourceName, string targetName)
+        {
+            if (string.IsNullOrWhiteSpace(targetName)) return null;
+            string src = string.IsNullOrWhiteSpace(sourceName)
+                ? "the source language" : sourceName.Trim();
+            string dst = targetName.Trim();
+            return "You are a simultaneous interpreter in a live phone call. " +
+                "You ONLY translate speech from " + src + " into " + dst + ". " +
+                "Always speak and write only in " + dst + "; never switch to any other language. " +
+                "If the audio is not " + src + ", or is noise, music, echo or silence, stay completely silent and output nothing. " +
+                "Never answer questions, never add explanations, greetings or commentary; " +
+                "translate exactly what was said, keeping numbers, names and units exact.";
+        }
+
         internal static string BuildSetupJson(string model, string targetLang, string handle)
         {
             return BuildSetupJson(model, targetLang, handle, null);
@@ -842,6 +878,12 @@ namespace LiveCallTranslate
 
         internal static string BuildSetupJson(string model, string targetLang,
                                               string handle, string instruction)
+        {
+            return BuildSetupJson(model, targetLang, handle, instruction, true);
+        }
+        internal static string BuildSetupJson(string model, string targetLang,
+                                              string handle, string instruction,
+                                              bool withTemperature)
         {
             string m = string.IsNullOrEmpty(model) ? "gemini-4-live-translate" : model.Trim();
             if (!m.StartsWith("models/", StringComparison.Ordinal) &&
@@ -860,6 +902,7 @@ namespace LiveCallTranslate
                 "\"model\":\"" + EscapeJson(m) + "\"," +
                 "\"generationConfig\":{" +
                     "\"responseModalities\":[\"AUDIO\"]," +
+                    (withTemperature ? "\"temperature\":0.25," : "") +
                     "\"translationConfig\":{" +
                         "\"targetLanguageCode\":\"" + EscapeJson(targetLang ?? "en") + "\"," +
                         "\"echoTargetLanguage\":false}}," +
