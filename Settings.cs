@@ -1,6 +1,7 @@
 // 声桥同传 VoiceBridge 设置存储（目录沿用 LiveCallTranslate，不断链）（全新软件，独立设置目录）
 // Key 用 DPAPI(CurrentUser+Entropy) 加密保存，明文不落盘、不进日志。
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Security.Cryptography;
 using System.Text;
@@ -46,7 +47,16 @@ namespace LiveCallTranslate
         public int RecordMode = 0; // 0不录 1只录我 2只录对方 3双路
         public string SceneName = "";
         public int SubtitleOpacity = 100; // 55..100
-        public int ThemeIndex = 0; // v2.3.0 五主题 0深蓝青橙 1午夜荧光 2深紫粉 3炭灰金 4海洋青珊瑚
+        public int ThemeIndex = 0; // v4.0.0 五主题 0浅色清爽(默认) 1深蓝青橙 2午夜荧光 3深紫粉 4炭灰金
+        public int ThemeVersion = 0; // <4 的旧设置首次加载迁移到浅色默认
+        // v4.0.0 多 Key 池：主 Key 沿用 EncryptedKeyB64，其余 DPAPI 密文列表
+        public List<string> EncryptedKeysB64 = new List<string>();
+        public string VoiceName = "Kore"; // 打字/话术/思考合成音色（Live 同传音色由模型决定）
+        public string CableInputId = "";  // 虚拟麦发送端点（空=自动 CABLE Input）
+        public string CableOutputId = ""; // 虚拟麦接收端点（空=自动 CABLE Output）
+        public int CaptureMode = 0; // 对方抓取 0自动按进程 1排除自身 2系统默认回环
+        public int WindowWidth = 1120;
+        public int WindowHeight = 720;
     }
 
     public static class SettingsStore
@@ -82,7 +92,21 @@ namespace LiveCallTranslate
                 {
                     string json = File.ReadAllText(FilePath, Encoding.UTF8);
                     var s = new JavaScriptSerializer().Deserialize<AppSettings>(json);
-                    if (s != null) return s;
+                    if (s != null)
+                    {
+                        if (s.EncryptedKeysB64 == null)
+                            s.EncryptedKeysB64 = new List<string>();
+                        // v4 迁移：旧五套深色索引与新版不一致，首次升级统一
+                        // 落到浅色清爽默认（用户可在设置里切回深色），只迁一次。
+                        if (s.ThemeVersion < 4)
+                        {
+                            s.ThemeIndex = 0;
+                            s.ThemeVersion = 4;
+                        }
+                        if (s.ThemeIndex < 0 || s.ThemeIndex > 4) s.ThemeIndex = 0;
+                        if (string.IsNullOrEmpty(s.VoiceName)) s.VoiceName = "Kore";
+                        return s;
+                    }
                 }
             }
             catch { /* 损坏则回默认，不假报 */ }
@@ -109,22 +133,19 @@ namespace LiveCallTranslate
             else File.Move(tmp, FilePath);
         }
 
-        public static void SetApiKey(AppSettings s, string plainKey)
+        static string Encrypt(string plainKey)
         {
-            if (string.IsNullOrWhiteSpace(plainKey)) { s.EncryptedKeyB64 = ""; return; }
             byte[] plain = Encoding.UTF8.GetBytes(plainKey.Trim());
             byte[] cipher = ProtectedData.Protect(plain, Entropy, DataProtectionScope.CurrentUser);
             Array.Clear(plain, 0, plain.Length);
-            s.EncryptedKeyB64 = Convert.ToBase64String(cipher);
+            return Convert.ToBase64String(cipher);
         }
-
-        // 只在进程内返回明文供引擎使用；调用方不得记录/落盘
-        public static string GetApiKey(AppSettings s)
+        static string Decrypt(string b64)
         {
-            if (s == null || string.IsNullOrEmpty(s.EncryptedKeyB64)) return "";
+            if (string.IsNullOrEmpty(b64)) return "";
             try
             {
-                byte[] cipher = Convert.FromBase64String(s.EncryptedKeyB64);
+                byte[] cipher = Convert.FromBase64String(b64);
                 byte[] plain = ProtectedData.Unprotect(cipher, Entropy, DataProtectionScope.CurrentUser);
                 string k = Encoding.UTF8.GetString(plain);
                 Array.Clear(plain, 0, plain.Length);
@@ -133,9 +154,63 @@ namespace LiveCallTranslate
             catch { return ""; }
         }
 
+        public static void SetApiKey(AppSettings s, string plainKey)
+        {
+            if (string.IsNullOrWhiteSpace(plainKey)) { s.EncryptedKeyB64 = ""; return; }
+            s.EncryptedKeyB64 = Encrypt(plainKey);
+        }
+
+        // 只在进程内返回明文供引擎使用；调用方不得记录/落盘
+        public static string GetApiKey(AppSettings s)
+        {
+            var all = GetAllKeys(s);
+            return all.Count > 0 ? all[0] : "";
+        }
+
+        // v4.0.0 Key 池：主 Key + 附加 Key，去重保序。明文只在进程内。
+        public static List<string> GetAllKeys(AppSettings s)
+        {
+            var list = new List<string>();
+            if (s == null) return list;
+            string primary = Decrypt(s.EncryptedKeyB64);
+            if (!string.IsNullOrWhiteSpace(primary)) list.Add(primary.Trim());
+            if (s.EncryptedKeysB64 != null)
+                foreach (var b64 in s.EncryptedKeysB64)
+                {
+                    string k = Decrypt(b64);
+                    if (!string.IsNullOrWhiteSpace(k) && !list.Contains(k.Trim()))
+                        list.Add(k.Trim());
+                }
+            return list;
+        }
+
+        public static int KeyCount(AppSettings s)
+        {
+            if (s == null) return 0;
+            int n = string.IsNullOrEmpty(s.EncryptedKeyB64) ? 0 : 1;
+            if (s.EncryptedKeysB64 != null)
+                foreach (var b64 in s.EncryptedKeysB64)
+                    if (!string.IsNullOrEmpty(b64)) n++;
+            return n;
+        }
+
+        // 整池替换（设置页保存）：第一把进主槽，其余进附加列表，全部 DPAPI。
+        public static void SetKeyPool(AppSettings s, List<string> plainKeys)
+        {
+            var clean = new List<string>();
+            if (plainKeys != null)
+                foreach (var k in plainKeys)
+                    if (!string.IsNullOrWhiteSpace(k) && !clean.Contains(k.Trim()))
+                        clean.Add(k.Trim());
+            s.EncryptedKeyB64 = clean.Count > 0 ? Encrypt(clean[0]) : "";
+            s.EncryptedKeysB64 = new List<string>();
+            for (int i = 1; i < clean.Count; i++)
+                s.EncryptedKeysB64.Add(Encrypt(clean[i]));
+        }
+
         public static bool HasApiKey(AppSettings s)
         {
-            return s != null && !string.IsNullOrEmpty(s.EncryptedKeyB64);
+            return KeyCount(s) > 0;
         }
     }
 
