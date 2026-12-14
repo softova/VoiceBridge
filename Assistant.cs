@@ -13,6 +13,15 @@ namespace LiveCallTranslate
 {
     static class AssistantClient
     {
+        // v4.0.0 合成音色（设置页可选；白名单外回落 Kore）
+        public static string VoiceName = "Kore";
+        static string SafeVoice()
+        {
+            foreach (var v in new[] { "Kore", "Puck", "Charon", "Aoede",
+                                      "Fenrir", "Leda", "Zephyr", "Orus" })
+                if (v == VoiceName) return v;
+            return "Kore";
+        }
         public class Result
         {
             public string Text = "";
@@ -155,7 +164,7 @@ namespace LiveCallTranslate
                                     { "voiceConfig", new Dictionary<string, object> {
                                         { "prebuiltVoiceConfig",
                                           new Dictionary<string, object> {
-                                              { "voiceName", "Kore" } } } } } } } } },
+                                              { "voiceName", SafeVoice() } } } } } } } } },
                         };
                         string tjson = PostJson(Endpoint(m, key, vertex), key,
                                                 ser.Serialize(tbody), vertex);
@@ -286,7 +295,7 @@ namespace LiveCallTranslate
                                 { "voiceConfig", new Dictionary<string, object> {
                                     { "prebuiltVoiceConfig",
                                       new Dictionary<string, object> {
-                                          { "voiceName", "Kore" } } } } } } } } },
+                                          { "voiceName", SafeVoice() } } } } } } } } },
                     };
                     string tjson = PostJson(Endpoint(m, key, vertex), key,
                                             ser.Serialize(tbody), vertex);
