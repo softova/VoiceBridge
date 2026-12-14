@@ -3,7 +3,7 @@
 <p align="center"><img src="assets/logo-512.png" width="128" alt="声桥同传 Logo"></p>
 
 同声传译通话软件，适用于 Teams / WhatsApp / Telegram（软件版与网页版）通话。
-当前版本 **v4.0.0**。
+当前版本 **v4.0.1**。
 
 > **更名说明**：v2.0.0 起由「通话同传 LiveCallTranslate」更名为
 > 「声桥同传 VoiceBridge」。设置目录（`%APPDATA%\LiveCallTranslate`）与
@@ -24,6 +24,11 @@
 - **一键适配内置**：自检/修复含 VB-CABLE 官方下载签名校验安装、
   Voicemeeter 保留/正规卸载二选一（卸载前备份、绝不删文件夹）、
   Key 配置引导、GitHub 查询 403 时重定向兜底。
+- **v4.0.1 延迟优化**：setup 带 `realtimeInputConfig.automaticActivityDetection`
+  极速档（静音判定 400ms、句尾高灵敏、句首低灵敏防误触发、前置填充
+  100ms），说完收尾出译音更快；输入/输出转写带 `languageCodes` 语种提示
+  字幕更稳；setup 被拒逐级去掉可疑字段自动重试绝不断会话；句首舒适噪声
+  60→30ms、输出静音 hangover 150→50ms；诊断栏前置显示实测「停顿后首音」延迟。
 - **v4.0.0 推倒重做界面**：浅色清爽侧栏（同传/话术/术语/历史/设置五页
   一窗切换），一屏全显（Per-Monitor V2 DPI、880×620 起、启动按屏幕
   工作区钳制居中），顶栏状态胶囊 + 语种显式选择锁定（我的语言 ⇄
